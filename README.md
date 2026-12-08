@@ -73,6 +73,10 @@ Before the first compilation, make sure that field and function names across all
 ## 📄 License
 This project is distributed under the open-source **MIT** license. You are free to use, modify, and distribute the code.
 
+
+======================================================================================================================
+
+
 ##  На Русском
 
 # 📡 MeshNode V4 Hub — Умный LoRa, GPS, NTP и AI-хаб на ESP32-S3
