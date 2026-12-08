@@ -15,12 +15,24 @@ SYSTEM_PROMPT = (
     "без смайликов, списков и Markdown-разметки (*, #), так как ответ идёт на экран часов и в радиоэфир LoRa."
 )
 
+def get_clock_context():
+    try:
+        req = urllib.request.Request(f"{CLOCK_URL}/api/state", method="GET")
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            s = json.loads(resp.read().decode("utf-8"))
+            nodes = ", ".join([f"{n.get('alias') or n.get('name')}: {n.get('th')}" for n in s.get("nodes", []) if n.get("th")])
+            return f" Данные часов: Дом {s.get('homeStr')}, Улица {s.get('netStr')}, Питание {s.get('pwrStr')}. Узлы: {nodes}."
+    except Exception:
+        return ""
+
 def ask_kobold(user_text):
+    ctx = get_clock_context()
     payload = {
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": SYSTEM_PROMPT + ctx},
             {"role": "user", "content": user_text}
         ],
+
         "max_tokens": 90,
         "temperature": 0.55
     }
@@ -63,13 +75,17 @@ def main():
                 last_ping = time.time()
 
             res = poll_clock()
-            q = res.get("ai_ask", res.get("ask", "")).strip()
+                      q = res.get("ai_ask", res.get("ask", "")).strip()
             if q:
                 print(f"\n[Запрос от часов {CLOCK_IP}]: {q}")
-                ans = ask_kobold(q)
+                if q == "WAKE_JARVIS":
+                    ans = "Слушаю вас, сэр. Все системы в штатном режиме."
+                else:
+                    ans = ask_kobold(q)
                 print(f"[Джарвис]: {ans}")
                 post_to_clock(ans)
                 last_ping = time.time()
+
         except Exception as e:
             print(f"[Ожидание связи с {CLOCK_IP}]: {e}")
             time.sleep(3)
