@@ -42,8 +42,8 @@ inline void restoreClockOnBoot() {
 #define SZ_64  64
 #define SZ_128 128
 #define SZ_256 256
-#define DEFAULT_WIFI_SSID "0147"
-#define DEFAULT_WIFI_PASS "514665696609"
+   #define DEFAULT_WIFI_SSID "Имя_вашего_WiFi"
+   #define DEFAULT_WIFI_PASS "Пароль_от_WiFi"
 struct LoraNodeData {
   String id;
   String shortName;
