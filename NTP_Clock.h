@@ -122,10 +122,14 @@ void updateNtpAndClock() {
   handleLocalNtpServer();
 
   static unsigned long lastNtpSyncMs = 0;
-  if (WiFi.status() == WL_CONNECTED && (!state.netTimeSynced || (millis() - lastNtpSyncMs >= 1800000UL))) {
+  const unsigned long ntpPeriodMs = 1800000UL;
+  if (WiFi.status() == WL_CONNECTED && (!state.netTimeSynced || (millis() - lastNtpSyncMs >= ntpPeriodMs))) {
     lastNtpSyncMs = millis();
     syncInternetNtp();
   }
+  unsigned long elapsedNtp = millis() - lastNtpSyncMs;
+  state.ntpCountdownSec = (elapsedNtp < ntpPeriodMs) ? ((ntpPeriodMs - elapsedNtp) / 1000UL) : 0;
+
 
   static unsigned long lastSecTickMs = 0;
   if (millis() - lastSecTickMs >= 1000) {
@@ -137,14 +141,23 @@ void updateNtpAndClock() {
       state.voiceListening = false;
       state.facePhraseRuntime = "";
     }
-    if (state.timerRunning && state.timerRemainingSec > 0) {
-      state.timerRemainingSec--;
-      if (state.timerRemainingSec == 0) { state.timerRunning = false; state.timerRinging = true; }
-    }
+        if (state.timerRunning) {
+      if (state.timerEndMs == 0 && state.timerRemainingSec > 0) state.timerEndMs = millis() + (unsigned long)state.timerRemainingSec * 1000UL;
+      long remMs = (long)(state.timerEndMs - millis());
+      if (remMs <= 0) {
+        state.timerRemainingSec = 0; state.timerEndMs = 0;
+        state.timerRunning = false; state.timerRinging = true;
+      } else {
+        state.timerRemainingSec = (uint32_t)((remMs + 999L) / 1000L);
+      }
+    } else state.timerEndMs = 0;
+
     time_t loc = getActiveLocalTime();
     if (cfg.alarmEnabled && loc > 0) {
       struct tm ti; gmtime_r(&loc, &ti);
-      if (ti.tm_hour == cfg.alarmHour && ti.tm_min == cfg.alarmMin && state.lastAlarmTriggerMin != ti.tm_min) {
+      uint8_t monBit = (ti.tm_wday == 0) ? 6 : (ti.tm_wday - 1);
+      bool dayOk = (cfg.alarmDaysMask & (1 << monBit)) != 0;
+      if (dayOk && ti.tm_hour == cfg.alarmHour && ti.tm_min == cfg.alarmMin && state.lastAlarmTriggerMin != ti.tm_min) {
         state.lastAlarmTriggerMin = ti.tm_min;
         state.alarmRinging = true;
         state.facePhraseRuntime = String(cfg.alarmText);

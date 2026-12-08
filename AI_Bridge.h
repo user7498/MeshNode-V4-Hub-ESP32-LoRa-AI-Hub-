@@ -16,6 +16,7 @@ void addChatMessage(const String &sender, const String &text, bool isIncomingLor
   state.chatHistory.push_back(m);
   if (state.chatHistory.size() > 25) state.chatHistory.erase(state.chatHistory.begin());
   state.newChatAlert = true;
+  if (isIncomingLora) state.unreadMeshMsg = true;
 }
 
 void forwardTextToPcGateway(const String &sender, const String &text, bool speakAloud) {
@@ -38,6 +39,34 @@ void triggerJarvisWake() {
   state.voiceActiveUntil = millis() + 8000;
   state.facePhraseRuntime = "Слушаю...";
   forwardTextToPcGateway("STATION", "WAKE_JARVIS", true);
+}
+void updateKoboldAiName() {
+  static unsigned long lastChkMs = 0;
+  if (millis() - lastChkMs < 60000UL && lastChkMs != 0) return;
+  lastChkMs = millis();
+  if (!cfg.aiGatewayEnabled || WiFi.status() != WL_CONNECTED) { state.runtimeAiName = ""; return; }
+  HTTPClient http;
+  http.begin("http://" + String(cfg.pcHostIp) + ":" + String(cfg.koboldPort) + "/api/v1/model");
+  http.setTimeout(800);
+  if (http.GET() == 200) {
+    state.pcOnline = true;
+    String resp = http.getString();
+    int idx = resp.indexOf("\"result\":");
+    if (idx >= 0) {
+      int q1 = resp.indexOf("\"", idx + 9), q2 = resp.indexOf("\"", q1 + 1);
+      if (q1 >= 0 && q2 > q1) {
+        String m = resp.substring(q1 + 1, q2);
+        int sl = m.lastIndexOf('/'); if (sl >= 0) m = m.substring(sl + 1);
+        int dot = m.indexOf('.'); if (dot > 0) m = m.substring(0, dot);
+        m.trim();
+        if (m.length() > 0) state.runtimeAiName = m.substring(0, 14);
+      }
+    }
+  } else {
+    state.pcOnline = false;
+    state.runtimeAiName = "";
+  }
+  http.end();
 }
 
 String askKoboldAi(const String &promptText) {
