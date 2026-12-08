@@ -74,7 +74,7 @@ Before the first compilation, make sure that field and function names across all
 This project is distributed under the open-source **MIT** license. You are free to use, modify, and distribute the code.
 
 
-======================================================================================================================
+==========================================================
 
 
 ##  На Русском
