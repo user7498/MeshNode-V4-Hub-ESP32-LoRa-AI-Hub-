@@ -1,0 +1,75 @@
+#ifndef AI_BRIDGE_H
+#define AI_BRIDGE_H
+
+#include <Arduino.h>
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include "Config.h"
+#include "NTP_Clock.h"
+
+void addChatMessage(const String &sender, const String &text, bool isIncomingLora) {
+  ChatMessage m;
+  m.sender = sender;
+  m.text = text;
+  m.timeStr = getNowTimeHM();
+  m.isIncomingLora = isIncomingLora;
+  state.chatHistory.push_back(m);
+  if (state.chatHistory.size() > 25) state.chatHistory.erase(state.chatHistory.begin());
+  state.newChatAlert = true;
+}
+
+void forwardTextToPcGateway(const String &sender, const String &text, bool speakAloud) {
+  if (!cfg.aiGatewayEnabled || WiFi.status() != WL_CONNECTED) return;
+  if (speakAloud) { state.voiceListening = true; state.voiceActiveUntil = millis() + 6000; }
+  HTTPClient http;
+  String url = "http://" + String(cfg.pcHostIp) + ":" + String(cfg.bridgePort) + "/lora_event";
+  http.begin(url);
+  http.addHeader("Content-Type", "application/json");
+  http.setTimeout(1200);
+  String cleanTxt = text; cleanTxt.replace("\"", "'");
+  String payload = "{\"sender\":\"" + sender + "\",\"text\":\"" + cleanTxt + "\",\"speak\":" + String(speakAloud ? "true" : "false") + "}";
+  int code = http.POST(payload);
+  state.pcOnline = (code > 0 && code < 400);
+  http.end();
+}
+
+void triggerJarvisWake() {
+  state.voiceListening = true;
+  state.voiceActiveUntil = millis() + 8000;
+  state.facePhraseRuntime = "Слушаю...";
+  forwardTextToPcGateway("STATION", "WAKE_JARVIS", true);
+}
+
+String askKoboldAi(const String &promptText) {
+  if (!cfg.aiGatewayEnabled || WiFi.status() != WL_CONNECTED) return "ПК/Wi-Fi недоступен";
+  state.voiceListening = true;
+  state.voiceActiveUntil = millis() + 8000;
+
+  HTTPClient http;
+  String url = "http://" + String(cfg.pcHostIp) + ":" + String(cfg.koboldPort) + "/api/v1/generate";
+  http.begin(url);
+  http.addHeader("Content-Type", "application/json");
+  http.setTimeout(30000);
+
+  String cleanPrompt = promptText; cleanPrompt.replace("\"", "'"); cleanPrompt.replace("\n", " ");
+  String payload = "{\"prompt\":\"Пользователь: " + cleanPrompt + "\\nДжарвис (ответь кратко):\",\"max_length\":45,\"temperature\":0.7}";
+  int code = http.POST(payload);
+  String reply = "";
+  if (code == 200) {
+    state.pcOnline = true;
+    String resp = http.getString();
+    int idx = resp.indexOf("\"text\":");
+    if (idx >= 0) {
+      int q1 = resp.indexOf("\"", idx + 7), q2 = resp.indexOf("\"", q1 + 1);
+      if (q1 >= 0 && q2 > q1) { reply = resp.substring(q1 + 1, q2); reply.replace("\\n", " "); reply.trim(); }
+    }
+  } else {
+    state.pcOnline = false;
+    reply = "Ошибка KoboldCpp (" + String(code) + ")";
+  }
+  http.end();
+  if (reply.length() > 0) { addChatMessage("AI", reply, false); state.facePhraseRuntime = reply.substring(0, 60); }
+  return reply;
+}
+
+#endif
