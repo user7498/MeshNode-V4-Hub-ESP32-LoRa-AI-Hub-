@@ -38,7 +38,19 @@ void triggerJarvisWake() {
   state.voiceListening = true;
   state.voiceActiveUntil = millis() + 8000;
   state.facePhraseRuntime = "Слушаю...";
+  state.pendingAiAsk = "WAKE_JARVIS";
   forwardTextToPcGateway("STATION", "WAKE_JARVIS", true);
+}
+
+void handleAiBridgeReply(const String &aiName, const String &aiSay) {
+  state.lastAiPollMs = millis();
+  state.pcOnline = true;
+  if (aiName.length() > 0) state.runtimeAiName = aiName.substring(0, 14);
+  if (aiSay.length() > 0) {
+    addChatMessage(state.runtimeAiName.length() > 0 ? state.runtimeAiName : "AI", aiSay, false);
+    state.facePhraseRuntime = aiSay.substring(0, 60);
+    state.voiceListening = false;
+  }
 }
 void updateKoboldAiName() {
   static unsigned long lastChkMs = 0;

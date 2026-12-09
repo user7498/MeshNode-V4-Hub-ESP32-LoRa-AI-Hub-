@@ -267,33 +267,129 @@ void readLocalWeatherSensors() {
     state.homeLiquid = (analogRead(cfg.sensorLiqPin1) / 4095.0f) * 100.0f;
   } else state.homeLiquid = NAN;
 }
-bool isValidGpio(uint8_t p) { return (p > 0 && p != 255); }
+static bool pcaReady = false, mcpReady = false;
+static uint8_t mcpPortA = 0x00, mcpPortB = 0x00;
+
+bool initI2cExpanders() {
+  if (cfg.pca9685Enabled) {
+    sensorWire.beginTransmission(0x40);
+    if (sensorWire.endTransmission() == 0) {
+      sensorWire.beginTransmission(0x40); sensorWire.write(0x00); sensorWire.write(0x10); sensorWire.endTransmission();
+      sensorWire.beginTransmission(0x40); sensorWire.write(0xFE); sensorWire.write(6); sensorWire.endTransmission();
+      sensorWire.beginTransmission(0x40); sensorWire.write(0x00); sensorWire.write(0x20); sensorWire.endTransmission();
+      pcaReady = true;
+    }
+  }
+  if (cfg.mcp23017Enabled) {
+    sensorWire.beginTransmission(0x20);
+    if (sensorWire.endTransmission() == 0) {
+      sensorWire.beginTransmission(0x20); sensorWire.write(0x00); sensorWire.write(0xFF); sensorWire.write(0x00); sensorWire.endTransmission();
+      sensorWire.beginTransmission(0x20); sensorWire.write(0x0C); sensorWire.write(0xFF); sensorWire.endTransmission();
+      mcpReady = true;
+    }
+  }
+  return (pcaReady || mcpReady);
+}
+
+bool isValidPin(uint8_t p) { return (p > 0 && p != 255); }
+#define isValidGpio isValidPin
+
+void extAnalogWrite(uint8_t p, uint8_t val) {
+  if (!isValidPin(p)) return;
+  if (p >= 100 && p <= 115 && pcaReady) {
+    uint8_t ch = p - 100; uint16_t off = (uint16_t)val * 16;
+    sensorWire.beginTransmission(0x40);
+    sensorWire.write(0x06 + 4 * ch);
+    sensorWire.write(0); sensorWire.write(val >= 255 ? 0x10 : 0);
+    sensorWire.write(off & 0xFF); sensorWire.write(val == 0 ? 0x10 : ((off >> 8) & 0x0F));
+    sensorWire.endTransmission();
+  } else if (p <= 48) { analogWrite(p, val); }
+}
+
+void extDigitalWrite(uint8_t p, bool high) {
+  if (!isValidPin(p)) return;
+  if (p >= 100 && p <= 115) { extAnalogWrite(p, high ? 255 : 0); }
+  else if (p >= 200 && p <= 215 && mcpReady) {
+    uint8_t bit = p - 200;
+    if (bit < 8) { if (high) mcpPortA |= (1 << bit); else mcpPortA &= ~(1 << bit); }
+    else { if (high) mcpPortB |= (1 << (bit - 8)); else mcpPortB &= ~(1 << (bit - 8)); }
+    sensorWire.beginTransmission(0x20); sensorWire.write(0x12); sensorWire.write(mcpPortA); sensorWire.write(mcpPortB); sensorWire.endTransmission();
+  } else if (p <= 48) { pinMode(p, OUTPUT); digitalWrite(p, high ? HIGH : LOW); }
+}
+
+bool extDigitalRead(uint8_t p) {
+  if (!isValidPin(p)) return false;
+  if (p >= 200 && p <= 215 && mcpReady) {
+    uint8_t bit = p - 200; uint8_t reg = (bit < 8) ? 0x12 : 0x13;
+    return ((i2cRead8(0x20, reg) >> (bit & 7)) & 1) != 0;
+  }
+  return (p <= 48) ? (digitalRead(p) == HIGH) : false;
+}
+int calcBatteryCurvePct(float v) {
+  static const float tbl[4][11] = {
+    {3.25f,3.45f,3.58f,3.66f,3.72f,3.78f,3.84f,3.92f,4.02f,4.12f,4.20f}, // 0: Li-Ion 1S
+    {3.60f,3.90f,4.15f,4.35f,4.50f,4.65f,4.80f,4.95f,5.10f,5.25f,5.40f}, // 1: 2S LTO
+    {3.10f,3.35f,3.50f,3.60f,3.68f,3.75f,3.82f,3.90f,4.02f,4.18f,4.35f}, // 2: 3x Ni-Cd
+    {10.8f,11.3f,11.6f,11.8f,12.0f,12.15f,12.3f,12.45f,12.6f,12.75f,12.9f} // 3: Lead-Acid 12V
+  };
+  if (cfg.batProfile == 4) {
+    float span = max(0.2f, cfg.batCustomMax - cfg.batCustomMin);
+    return constrain((int)lroundf(((v - cfg.batCustomMin) / span) * 100.0f), 0, 100);
+  }
+  uint8_t p = (cfg.batProfile < 4) ? cfg.batProfile : 0;
+  if (v <= tbl[p][0]) return 0;
+  if (v >= tbl[p][10]) return 100;
+  for (int i = 0; i < 10; i++) {
+    if (v >= tbl[p][i] && v <= tbl[p][i + 1]) {
+      float frac = (v - tbl[p][i]) / (tbl[p][i + 1] - tbl[p][i]);
+      return (int)lroundf((i * 10.0f) + frac * 10.0f);
+    }
+  }
+  return 100;
+}
+
 void readPowerSensors() {
-  if (isValidGpio(cfg.batAdcPin)) {
+  if (isValidPin(cfg.batAdcPin)) {
     if (cfg.batAdcPin == 1) { pinMode(37, OUTPUT); digitalWrite(37, HIGH); delay(2); }
     uint32_t mv = analogReadMilliVolts(cfg.batAdcPin);
     if (cfg.batAdcPin == 1) digitalWrite(37, LOW);
     state.batVolts = (mv / 1000.0f) * cfg.batDivMult;
-    if (state.batVolts > 2.5f) {
-      state.batPct = constrain((int)lroundf(((state.batVolts - 3.25f) / 0.95f) * 100.0f), 0, 100);
-    } else state.batPct = -1;
+    state.batPct = (state.batVolts > 2.2f) ? calcBatteryCurvePct(state.batVolts) : -1;
   } else { state.batVolts = 0.0f; state.batPct = -1; }
-  if (isValidGpio(cfg.solarAdcPin)) {
+  if (isValidPin(cfg.solarAdcPin)) {
     uint32_t smv = analogReadMilliVolts(cfg.solarAdcPin);
     state.solarVolts = (smv / 1000.0f) * 2.0f;
     float maxV = (cfg.solarMaxV > 1.0f) ? cfg.solarMaxV : 6.0f;
     state.solarPct = constrain((int)lroundf((state.solarVolts / maxV) * 100.0f), 0, 100);
   } else { state.solarVolts = 0.0f; state.solarPct = -1; }
-  if (isValidGpio(cfg.usbDetectPin)) state.usbPresent = (digitalRead(cfg.usbDetectPin) == HIGH);
+  if (isValidPin(cfg.usbDetectPin)) state.usbPresent = extDigitalRead(cfg.usbDetectPin);
   else if (state.batPct < 0 || Serial) state.usbPresent = true;
-  else state.usbPresent = (state.batVolts >= 4.10f);
-  state.batCharging = (state.batPct >= 0 && state.batPct < 98 && (state.usbPresent || state.solarVolts >= 4.5f));
+  else state.usbPresent = (cfg.batProfile == 3) ? (state.batVolts >= 13.3f) : (state.batVolts >= 4.10f);
+  bool solChg = (state.solarVolts > state.batVolts + 0.3f) || (cfg.batProfile == 3 && state.batVolts >= 13.2f);
+  state.batCharging = (state.batPct >= 0 && state.batPct < 98 && (state.usbPresent || solChg));
 }
+void setRelayChannel(uint8_t ch, bool on) {
+  if (ch >= 8 || !isValidPin(cfg.relayPins[ch])) return;
+  bool lvl = cfg.relayInv[ch] ? !on : on;
+  extDigitalWrite(cfg.relayPins[ch], lvl);
+  state.relayStates[ch] = on;
+  if (ch == 0) state.relay1State = on;
+  if (ch == 1) state.relay2State = on;
+  if (on && cfg.relayModes[ch] > 0) {
+    uint32_t pulseMs = (cfg.relayModes[ch] == 1) ? 500UL : ((cfg.relayModes[ch] == 2) ? 1000UL : 2000UL);
+    state.relayPulseEndMs[ch] = millis() + pulseMs;
+  } else state.relayPulseEndMs[ch] = 0;
+}
+
 void setRelayState(int id, bool on) {
-  if (id == 1 && isValidGpio(cfg.relay1Pin)) {
-    pinMode(cfg.relay1Pin, OUTPUT); digitalWrite(cfg.relay1Pin, on ? HIGH : LOW); state.relay1State = on;
-  } else if (id == 2 && isValidGpio(cfg.relay2Pin)) {
-    pinMode(cfg.relay2Pin, OUTPUT); digitalWrite(cfg.relay2Pin, on ? HIGH : LOW); state.relay2State = on;
+  if (id >= 1 && id <= 8) setRelayChannel((uint8_t)(id - 1), on);
+}
+
+void updateRelays() {
+  for (uint8_t i = 0; i < 8; i++) {
+    if (state.relayPulseEndMs[i] > 0 && millis() >= state.relayPulseEndMs[i]) {
+      setRelayChannel(i, false);
+    }
   }
 }
 void startTimerSec(uint32_t sec) { state.timerRemainingSec = sec; state.timerRunning = (sec > 0); state.timerRinging = false; }
@@ -307,61 +403,88 @@ uint8_t getLedPwmLevel(bool isErrorState) {
   }
   return (uint8_t)constrain((pct * 255) / 100, 5, 255);
 }
-void writeSingleLedPwm(uint8_t pin, bool on, bool isErr) {
-  if (!isValidGpio(pin)) return;
-  analogWrite(pin, on ? getLedPwmLevel(isErr) : 0);
+static unsigned long ledTestUntilMs = 0;
+
+void writeSingleLedPwm(uint8_t pin, bool on, bool isErr, uint8_t customLevel = 0) {
+  if (!isValidPin(pin)) return;
+  uint8_t pwm = (customLevel > 0) ? customLevel : (on ? getLedPwmLevel(isErr) : 0);
+  extAnalogWrite(pin, pwm);
 }
-void writeRgbColor(uint8_t r, uint8_t g, uint8_t b, bool isErr = false) {
+
+void writeRgbColor(uint8_t r, uint8_t g, uint8_t b, bool isErr = false, bool rawFull = false) {
   if (cfg.rgbMode == 0) return;
-  uint8_t scale = getLedPwmLevel(isErr);
-  r = (uint8_t)((r * scale) / 255); g = (uint8_t)((g * scale) / 255); b = (uint8_t)((b * scale) / 255);
-  if (cfg.rgbMode == 3) {
-    if (!isValidGpio(cfg.rgbRPin) || !isValidGpio(cfg.rgbGPin)) return;
-    if (r > 10 && g > 10) {
-      bool ph = ((millis() / 8) % 2 == 0);
-      digitalWrite(cfg.rgbRPin, ph ? HIGH : LOW); digitalWrite(cfg.rgbGPin, ph ? LOW : HIGH);
-    } else if (r > 10) { digitalWrite(cfg.rgbRPin, HIGH); digitalWrite(cfg.rgbGPin, LOW); }
-    else if (g > 10) { digitalWrite(cfg.rgbRPin, LOW); digitalWrite(cfg.rgbGPin, HIGH); }
-    else { digitalWrite(cfg.rgbRPin, LOW); digitalWrite(cfg.rgbGPin, LOW); }
-    return;
+  if (!rawFull) {
+    uint8_t scale = getLedPwmLevel(isErr);
+    r = (uint8_t)((r * scale) / 255); g = (uint8_t)((g * scale) / 255); b = (uint8_t)((b * scale) / 255);
   }
   bool inv = (cfg.rgbMode == 2);
-  if (isValidGpio(cfg.rgbRPin)) analogWrite(cfg.rgbRPin, inv ? (255 - r) : r);
-  if (isValidGpio(cfg.rgbGPin)) analogWrite(cfg.rgbGPin, inv ? (255 - g) : g);
-  if (isValidGpio(cfg.rgbBPin)) analogWrite(cfg.rgbBPin, inv ? (255 - b) : b);
+  if (isValidPin(cfg.rgbRPin)) extAnalogWrite(cfg.rgbRPin, inv ? (255 - r) : r);
+  if (isValidPin(cfg.rgbGPin)) extAnalogWrite(cfg.rgbGPin, inv ? (255 - g) : g);
+  if (isValidPin(cfg.rgbBPin)) extAnalogWrite(cfg.rgbBPin, inv ? (255 - b) : b);
 }
+
+void updateAiRgbBar(unsigned long now, bool isErr) {
+  if (state.alarmRinging || state.timerRinging) {
+    bool ph = ((now / 180UL) % 2 == 0);
+    writeRgbColor(255, ph ? 0 : 120, 0, true);
+  } else if (state.voiceListening) {
+    uint8_t step = (now / 450UL) % 4;
+    if (step == 0) writeRgbColor(30, 110, 255, false);
+    else if (step == 1) writeRgbColor(240, 50, 40, false);
+    else if (step == 2) writeRgbColor(250, 190, 10, false);
+    else writeRgbColor(30, 210, 90, false);
+  } else if (state.pcOnline && state.runtimeAiName.length() > 0) {
+    uint8_t breath = (uint8_t)(25 + 45 * (0.5f + 0.5f * sinf(now / 700.0f)));
+    writeRgbColor(0, breath, (uint8_t)(breath * 2), isErr);
+  } else {
+    writeRgbColor(0, 0, 0, isErr);
+  }
+}
+void startAllLedsTest() { ledTestUntilMs = millis() + 14000UL; }
+
 void updateStatusLeds() {
   unsigned long now = millis();
+  if (ledTestUntilMs > now) {
+    unsigned long el = 14000UL - (ledTestUntilMs - now);
+    uint8_t allPins[12] = { cfg.ledLoraPin, cfg.ledMqttPin, cfg.ledWifiPin, cfg.ledBlePin, cfg.ledGpsPin, cfg.ledUsbPin, cfg.ledChgPin, cfg.ledBatPin, cfg.ledAlarmPin, cfg.ledTimerPin, cfg.ledAiPin, cfg.ledNetPin };
+    if (el < 4000UL) {
+      for (int i = 0; i < 12; i++) writeSingleLedPwm(allPins[i], true, false, 255);
+      writeRgbColor(255, 255, 255, false, true);
+    } else if (el < 7500UL) {
+      int active = (el / 120UL) % 12;
+      for (int i = 0; i < 12; i++) writeSingleLedPwm(allPins[i], i == active, false, 255);
+      uint8_t st = (el / 250UL) % 3;
+      writeRgbColor(st == 0 ? 255 : 0, st == 1 ? 255 : 0, st == 2 ? 255 : 0, false, true);
+    } else if (el < 10500UL) {
+      for (int i = 0; i < 12; i++) writeSingleLedPwm(allPins[i], true, false, 128);
+      writeRgbColor(128, 128, 128, false, true);
+    } else {
+      int active = 11 - ((el / 120UL) % 12);
+      for (int i = 0; i < 12; i++) writeSingleLedPwm(allPins[i], i == active, false, 255);
+      writeRgbColor(0, 180, 255, false, true);
+    }
+    return;
+  }
   bool fastBlink = ((now / 150UL) % 2 == 0);
   int dt = state.diagLedTarget; bool de = state.diagLedIsErr;
-  bool loraErr = (dt == 3 && de);
-  writeSingleLedPwm(cfg.ledLoraPin, loraErr ? true : (now < state.ledLoraFlashUntil), loraErr);
-  writeSingleLedPwm(cfg.ledTimerPin, state.timerRinging ? fastBlink : state.timerRunning, state.timerRinging);
+  writeSingleLedPwm(cfg.ledLoraPin, (dt == 3 && de) || (now < state.ledLoraFlashUntil), (dt == 3 && de));
+  writeSingleLedPwm(cfg.ledMqttPin, (dt == 4 && de) || state.mqttConnected, (dt == 4 && de));
+  bool wfOn = (cfg.radio24Mode == 0) && ((WiFi.status() == WL_CONNECTED) || ((now % 2000UL) < 80UL));
+  writeSingleLedPwm(cfg.ledWifiPin, (dt == 0 && de) || wfOn, (dt == 0 && de));
+  bool bleOn = (cfg.radio24Mode == 1) && (((now % 1500UL) < 90UL) || (((now % 1500UL) >= 200UL) && ((now % 1500UL) < 290UL)));
+  writeSingleLedPwm(cfg.ledBlePin, bleOn, false);
+  writeSingleLedPwm(cfg.ledGpsPin, (dt == 1 && de) || state.gpsHasFix, (dt == 1 && de));
+  writeSingleLedPwm(cfg.ledUsbPin, state.usbPresent, false);
+  uint8_t chgPwm = state.batCharging ? (uint8_t)(20 + 200 * (0.5f + 0.5f * sinf(now / 600.0f))) : 0;
+  writeSingleLedPwm(cfg.ledChgPin, state.batCharging, false, chgPwm);
+  bool onBat = (!state.usbPresent && state.batPct >= 0);
+  bool lowBatBlink = (onBat && state.batPct < 20) ? ((now / 400UL) % 2 == 0) : onBat;
+  writeSingleLedPwm(cfg.ledBatPin, lowBatBlink, (onBat && state.batPct < 20));
   writeSingleLedPwm(cfg.ledAlarmPin, state.alarmRinging ? fastBlink : cfg.alarmEnabled, state.alarmRinging);
-  bool tmpErr = (dt == 5 && de);
-  bool tmpOn = tmpErr ? true : ((now < state.ledTempFlashUntil) ? !state.weatherSlideActive : state.weatherSlideActive);
-  writeSingleLedPwm(cfg.ledTempPin, tmpOn, tmpErr);
-  bool n24Err = (dt == 0 && de);
-  bool n24 = n24Err ? true : ((cfg.radio24Mode == 1) ? (((now % 1500UL) < 90UL) || (((now % 1500UL) >= 200UL) && ((now % 1500UL) < 290UL))) : ((WiFi.status() == WL_CONNECTED) ? true : ((now % 2000UL) < 80UL)));
-  writeSingleLedPwm(cfg.ledNet24Pin, n24, n24Err);
-  bool gpsErr = (dt == 1 && de);
-  writeSingleLedPwm(cfg.ledGpsPin, gpsErr ? true : state.gpsHasFix, gpsErr);
-  bool mqErr = (dt == 4 && de);
-  writeSingleLedPwm(cfg.ledMqttPin, mqErr ? true : state.mqttConnected, mqErr);
-  if (cfg.rgbMode > 0) {
-    uint8_t r = 0, g = 0, b = 0;
-    bool hasBlue = (cfg.rgbMode != 3 && isValidGpio(cfg.rgbBPin));
-    if (de && dt >= 0) { r = 255; g = 0; b = 0; }
-    else if ((now < state.ledLoraFlashUntil) && !isValidGpio(cfg.ledLoraPin)) { r = 255; g = 255; b = hasBlue ? 255 : 0; }
-    else if (state.gpsHasFix && !isValidGpio(cfg.ledGpsPin) && ((now % 3000UL) < 90UL)) { r = 0; g = 220; b = 0; }
-    else if (state.mqttConnected && !isValidGpio(cfg.ledMqttPin)) { r = 0; g = 180; b = hasBlue ? 180 : 0; }
-    else if (!isValidGpio(cfg.ledNet24Pin)) {
-      if (cfg.radio24Mode == 1) { r = 0; g = hasBlue ? 140 : 120; b = hasBlue ? 240 : 0; }
-      else if (WiFi.status() == WL_CONNECTED) { r = hasBlue ? 0 : 110; g = hasBlue ? 40 : 160; b = hasBlue ? 220 : 0; }
-      else { r = 90; g = 0; b = 0; }
-    }
-    writeRgbColor(r, g, b, de);
-  }
+  writeSingleLedPwm(cfg.ledTimerPin, state.timerRinging ? fastBlink : state.timerRunning, state.timerRinging);
+  writeSingleLedPwm(cfg.ledAiPin, (dt == 7 && de) || (state.pcOnline && state.runtimeAiName.length() > 0), (dt == 7 && de));
+  writeSingleLedPwm(cfg.ledNetPin, (dt == 2 && de) || state.netTimeSynced, (dt == 2 && de));
+  updateAiRgbBar(now, de);
 }
 void initSensorsAndGps() {
   if (cfg.btnPin != 255) {
@@ -384,8 +507,9 @@ void initSensorsAndGps() {
     if (isValidGpio(cfg.rgbBPin)) pinMode(cfg.rgbBPin, OUTPUT);
     writeRgbColor(0, 0, 0);
   }
-  if (isValidGpio(cfg.sensorSdaPin) && isValidGpio(cfg.sensorSclPin)) {
+  if (isValidPin(cfg.sensorSdaPin) && isValidPin(cfg.sensorSclPin)) {
     sensorWire.begin(cfg.sensorSdaPin, cfg.sensorSclPin);
+    initI2cExpanders();
     bmeReady = initBmeBmp280(); ahtReady = initAhtSensor(); shtReady = initSht31Sensor(); bhReady = initBh1750Sensor();
   }
   if (cfg.sensorWindModel == 1 && isValidGpio(cfg.sensorWindPin)) {
@@ -406,7 +530,7 @@ void showOsdPopup(uint8_t tp, const String &txt, uint32_t ms = 2200) {
   state.osdType = tp; state.osdText = txt; state.osdUntil = millis() + ms;
 }
 uint8_t getMenuCount() {
-  if (state.menuLevel == 0) return 6;
+  if (state.menuLevel == 0) return 7;
   if (state.menuLevel == 1) return (state.menuSub == 1) ? 5 : ((state.menuSub == 4) ? 3 : 4);
   return (state.menuSub == 0) ? 6 : ((state.menuSub == 1) ? 3 : 6);
 }
@@ -423,11 +547,13 @@ void adjustManualDateTime(uint8_t field) {
 }
 void execMenuAction() {
   uint8_t lv = state.menuLevel, sb = state.menuSub, ix = state.menuIdx;
-  if (lv == 0) {
+   if (lv == 0) {
     if (ix == 0) state.menuOpen = false;
     else if (ix == 5) { state.menuOpen = false; state.rebootRequested = true; }
+    else if (ix == 6) { cfg.uiLang = (cfg.uiLang == 0) ? 1 : 0; saveConfig(); }
     else { state.menuLevel = 1; state.menuSub = ix; state.menuIdx = 0; }
-  } else if (lv == 1) {
+  }
+ else if (lv == 1) {
     if (ix == 0) { state.menuLevel = 0; state.menuIdx = sb; }
     else if (sb == 1) {
       if (ix <= 3) { uint8_t m = ix - 1; cfg.radio24Mode = m; state.menuOpen = false; showOsdPopup(6, m == 0 ? "Wi-Fi ВКЛ" : (m == 1 ? "BLE ВКЛ" : "2.4G ВЫКЛ"), 1800); state.rebootAtMs = millis() + 1600UL; }

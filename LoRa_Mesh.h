@@ -153,12 +153,17 @@ void upsertLoraNode(const String &id, const String &sName, const String &via, fl
         if (rssi != 0) n.rssi = rssi;
         n.lastSeen = millis();
       }
+      bool hasNewMeteo = (!isnan(t) || !isnan(h) || !isnan(p) || !isnan(wind) || !isnan(light));
       if (!isnan(t)) n.temp = t;
       if (!isnan(h)) n.hum = h;
       if (!isnan(p)) n.press = p;
       if (!isnan(wind)) n.wind = wind;
       if (!isnan(light)) n.light = light;
       if (!isnan(liquid)) n.liquid = liquid;
+      if (hasNewMeteo && n.relayToLora && via != "LoRa" && !isMqtt) {
+        extern void relayExternalSensorToLora(const LoraNodeData &nd);
+        relayExternalSensorToLora(n);
+      }
       return;
     }
   }
@@ -320,6 +325,7 @@ void decodeMeshtasticData(uint32_t fromNode, uint32_t toNode, const uint8_t* pla
     if (toNode == 0xFFFFFFFF || isDm) {
       String msg = ""; for (size_t k = 0; k < payLen; k++) msg += (char)payPtr[k];
       String gwTag = via.startsWith("MQTT:") ? (" [" + via.substring(5) + "]") : "";
+      if (isDm && via == "LoRa") { extern void tryUnlockAdminByLora(int rssi, const String &msgText); tryUnlockAdminByLora(rssi, msg); }
       addChatMessage((isDm ? ("[ЛС] " + sName) : sName) + gwTag, msg, true);
       if (cfg.forwardLoraToVoice) forwardTextToPcGateway(sName, msg, true);
     }
@@ -340,10 +346,11 @@ void decodeMeshtasticData(uint32_t fromNode, uint32_t toNode, const uint8_t* pla
     if (sn.length() > 0 || ln.length() > 0 || hasPk) upsertLoraNode(nodeId, sn, via, NAN, NAN, NAN, rssi, snr, ln);
     if (hasPk) for (auto &n : state.loraNodes) if (n.id == nodeId) { memcpy(n.pubKey, pk, SZ_32); n.hasPubKey = true; break; }
   } else if (portnum == 67 && payPtr && payLen > 0) {
-    float t = NAN, h = NAN, p = NAN, wnd = NAN, lgt = NAN; size_t u = 0;
+    float t = NAN, h = NAN, p = NAN, wnd = NAN, lgt = NAN; uint32_t tUtc = 0; size_t u = 0;
     while (u < payLen) {
       uint32_t tag = pbReadVarint(payPtr, payLen, u); uint32_t f = tag >> 3, w = tag & 7;
-      if (w == 2 && f == 3) {
+      if (w == 5 && f == 1 && u + 4 <= payLen) { memcpy(&tUtc, &payPtr[u], 4); u += 4; }
+      else if (w == 2 && f == 3) {
         uint32_t l = pbReadVarint(payPtr, payLen, u); size_t endE = u + l;
         while (u < endE && u < payLen) {
           uint32_t et = pbReadVarint(payPtr, payLen, u); uint32_t ef = et >> 3, ew = et & 7;
@@ -355,6 +362,28 @@ void decodeMeshtasticData(uint32_t fromNode, uint32_t toNode, const uint8_t* pla
       } else if (w == 0) pbReadVarint(payPtr, payLen, u); else if (w == 2) u += pbReadVarint(payPtr, payLen, u); else if (w == 5) u += 4; else if (w == 1) u += 8; else break;
     }
     upsertLoraNode(nodeId, "", via, t, h, p, rssi, snr, "", false, wnd, lgt);
+  } else if (portnum == 3 && payPtr && payLen > 0) {
+    int32_t latI = 0, lonI = 0, altI = 0; uint32_t rxUtc = 0; size_t u = 0;
+    while (u < payLen) {
+      uint32_t tag = pbReadVarint(payPtr, payLen, u); uint32_t f = tag >> 3, w = tag & 7;
+      if (w == 5 && u + 4 <= payLen) {
+        uint32_t v; memcpy(&v, &payPtr[u], 4); u += 4;
+        if (f == 1) latI = (int32_t)v; else if (f == 2) lonI = (int32_t)v; else if (f == 4) rxUtc = v;
+      } else if (w == 0) {
+        uint32_t v = pbReadVarint(payPtr, payLen, u);
+        if (f == 3) altI = (int32_t)v; else if (f == 4) rxUtc = v;
+      } else if (w == 2) u += pbReadVarint(payPtr, payLen, u); else break;
+    }
+      if (rxUtc > 1700000000UL) {
+      state.loraEpoch = (time_t)rxUtc; state.lastLoraSyncMs = millis();
+      if (state.gpsEpoch == 0 && state.netEpoch == 0) state.timeSrcAuto = 3;
+    }
+    for (auto &n : state.loraNodes) {
+      if (n.id == nodeId) {
+        if (latI != 0 || lonI != 0) { n.lat = latI / 10000000.0; n.lon = lonI / 10000000.0; n.alt = altI; }
+        break;
+      }
+    }
   }
 }
 void parseMqttServiceEnvelope(const uint8_t* b, size_t len) {
@@ -563,10 +592,12 @@ void sendMeshtasticFrame(uint32_t toNode, uint8_t portnum, const uint8_t* payloa
   uint8_t hop = (cfg.loraHopLimit > 7) ? 3 : cfg.loraHopLimit;
   uint8_t frame[SZ_256]; memset(frame, 0, sizeof(frame));
   memcpy(&frame[IDX_0], &toNode, 4); memcpy(&frame[IDX_4], &fromId, 4); memcpy(&frame[IDX_8], &pktId, 4);
-  frame[IDX_12] = (hop & 0x07) | ((hop & 0x07) << 5); frame[IDX_12 + 1] = chHash;
+    bool isSysReq = (portnum != 1);
+  frame[IDX_12] = (hop & 0x07) | ((toNode != 0xFFFFFFFF) ? 0x08 : 0x00) | ((hop & 0x07) << 5);
+  frame[IDX_12 + 1] = chHash;
   frame[IDX_12 + 3] = (toNode == 0xFFFFFFFF) ? 0x00 : (uint8_t)(toNode & 0xFF);
   size_t encLen = p; bool usedPkc = false;
-  if (toNode != 0xFFFFFFFF) {
+  if (toNode != 0xFFFFFFFF && !isSysReq) {
     char tBuf[SZ_16]; snprintf(tBuf, sizeof(tBuf), "!%08x", toNode);
     for (const auto &n : state.loraNodes) {
       if (n.id == String(tBuf) && n.hasPubKey && cryptMeshtasticPkc(true, pktId, fromId, n.pubKey, plain, p, &frame[IDX_16], encLen)) {
@@ -637,9 +668,43 @@ void sendMeshtasticTelemetry(bool isEnv, uint32_t toNode, uint32_t reqId) {
   sendMeshtasticFrame(toNode, 67, tb, p, false, reqId);
 }
 
+void relayExternalSensorToLora(const LoraNodeData &n) {
+  if (!loraReady || !cfg.loraEnabled || !cfg.loraTxEnabled || !n.relayToLora) return;
+  uint8_t sub[SZ_64]; int s = 0;
+  if (!isnan(n.temp)) { sub[s++] = 0x0D; memcpy(&sub[s], &n.temp, 4); s += 4; }
+  if (!isnan(n.hum))  { sub[s++] = 0x15; memcpy(&sub[s], &n.hum, 4); s += 4; }
+  if (!isnan(n.press)) { float hpa = n.press * 1.33322f; sub[s++] = 0x1D; memcpy(&sub[s], &hpa, 4); s += 4; }
+  if (!isnan(n.light)) { sub[s++] = 0x5D; memcpy(&sub[s], &n.light, 4); s += 4; }
+  if (!isnan(n.wind))  { sub[s++] = 0x65; memcpy(&sub[s], &n.wind, 4); s += 4; }
+  if (s == 0) return;
+  uint8_t tb[SZ_128]; int p = 0;
+  uint32_t nowUtc = (uint32_t)((getCurrentGpsEpoch() > 0) ? getCurrentGpsEpoch() : getCurrentNetEpoch());
+  if (nowUtc > 0) { tb[p++] = 0x0D; memcpy(&tb[p], &nowUtc, 4); p += 4; }
+  tb[p++] = 0x1A; pbWriteVarint(tb, p, s); memcpy(&tb[p], sub, s); p += s;
+  sendMeshtasticFrame(0xFFFFFFFF, 67, tb, p, false);
+}
+
+void sendNodeLiveQuery(const String &targetId, uint8_t queryType) {
+  String hexStr = targetId.startsWith("!") ? targetId.substring(1) : targetId;
+  uint32_t toNode = (uint32_t)strtoul(hexStr.c_str(), nullptr, 16);
+  if (toNode == 0) return;
+  uint32_t nowUtc = (uint32_t)((getCurrentGpsEpoch() > 0) ? getCurrentGpsEpoch() : ((getCurrentNetEpoch() > 0) ? getCurrentNetEpoch() : getCurrentLoraEpoch()));
+  if (queryType == 1) sendMeshtasticNodeInfo(true, toNode);
+  else if (queryType == 2) sendMeshtasticPosition(true, toNode);
+  else if (queryType == 3) { uint8_t tr[2] = { 0x08, 0x00 }; sendMeshtasticFrame(toNode, 70, tr, 2, true); }
+  else if (queryType == 4 || queryType == 5) {
+    uint8_t tb[16]; int p = 0;
+    if (nowUtc > 0) { tb[p++] = 0x0D; memcpy(&tb[p], &nowUtc, 4); p += 4; }
+    if (queryType == 4) { uint8_t e[7] = { 0x1A, 0x05, 0x0D, 0, 0, 0, 0 }; memcpy(&tb[p], e, 7); p += 7; }
+    else { uint8_t d[4] = { 0x12, 0x02, 0x08, 0x00 }; memcpy(&tb[p], d, 4); p += 4; }
+    sendMeshtasticFrame(toNode, 67, tb, p, true);
+  }
+}
+
 void triggerNodeScan() {
   state.loraScanUntil = millis() + 30000UL;
-  sendMeshtasticNodeInfo(true); delay(120); sendMeshtasticPosition(true);
+  if (cfg.loraRole != 8) { sendMeshtasticNodeInfo(true); delay(120); }
+  sendMeshtasticPosition(true);
 }
 
 void sendLoraTelemetry() {
@@ -709,7 +774,10 @@ void updateLoraMesh() {
   handleMqttLoop();
   unsigned long bcnInterval = (unsigned long)max((uint16_t)60, cfg.loraBeaconSec) * 1000UL;
   static unsigned long lastBeaconMs = 0;
-  if (millis() - lastBeaconMs >= bcnInterval || (lastBeaconMs == 0 && millis() > 15000UL)) { lastBeaconMs = millis(); sendMeshtasticNodeInfo(false); }
+  if (cfg.loraRole != 8 && (millis() - lastBeaconMs >= bcnInterval || (lastBeaconMs == 0 && millis() > 15000UL))) {
+    lastBeaconMs = millis();
+    sendMeshtasticNodeInfo(false);
+  }
   unsigned long posInterval = (unsigned long)max((uint16_t)60, cfg.loraPosSec) * 1000UL;
   static unsigned long lastPosMs = 0;
   if (millis() - lastPosMs >= posInterval || (lastPosMs == 0 && millis() > 20000UL)) { lastPosMs = millis(); sendMeshtasticPosition(false); }

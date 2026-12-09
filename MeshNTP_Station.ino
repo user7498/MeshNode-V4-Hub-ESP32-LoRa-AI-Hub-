@@ -1,3 +1,9 @@
+// ============================================================================
+// !!!!! ВНИМАНИЕ ДЛЯ ОДНОЯДЕРНЫХ ПЛАТ (ESP32-C3 / C6 / S2 / SOLO):
+//       Директива CONFIG_FREERTOS_UNICORE в setup() автоматически запускает
+//       фоновую задачу bgWorkerTask на единственном ядре (tskNO_AFFINITY).
+//       Для 2-ядерных (ESP32-S3, Classic) задача привязана к Core 0.
+// ============================================================================
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
@@ -100,14 +106,18 @@ void setupWifi() {
   else if (cfg.wifiTxPower == 2) pwr = WIFI_POWER_11dBm;
   else if (cfg.wifiTxPower == 3) pwr = WIFI_POWER_8_5dBm;
   WiFi.setTxPower(pwr);
-  if (connectBestSavedWifi()) {
+  bool staOk = connectBestSavedWifi();
+  String apName = (strlen(cfg.apSsid) > 0) ? String(cfg.apSsid) : String("Meshtastic-ZLA");
+  if (staOk && !cfg.guestPortalEnabled) {
     state.ipAddress = WiFi.localIP().toString();
-    addSysLog("WIFI", "Подключено (" + String(cfg.wifiSsid) + ", " + String(WiFi.RSSI()) + " дБм): " + state.ipAddress);
+    addSysLog("WIFI", "STA (" + String(cfg.wifiSsid) + "): " + state.ipAddress);
   } else {
-    WiFi.mode(WIFI_AP_STA);
-    WiFi.softAP(cfg.apSsid, cfg.apPass);
-    state.ipAddress = WiFi.softAPIP().toString() + " (AP)";
-    addSysLog("WIFI", "Сети не найдены, поднята AP: " + state.ipAddress);
+    WiFi.mode(staOk ? WIFI_AP_STA : WIFI_AP);
+    WiFi.softAPConfig(IPAddress(10, 1, 1, 1), IPAddress(10, 1, 1, 1), IPAddress(255, 255, 255, 0));
+    if (cfg.guestPortalEnabled) WiFi.softAP(apName.c_str());
+    else WiFi.softAP(apName.c_str(), cfg.apPass);
+    state.ipAddress = staOk ? (WiFi.localIP().toString() + " + AP") : "10.1.1.1 (AP)";
+    addSysLog("WIFI", "Поднята AP [" + apName + "]: " + state.ipAddress);
   }
 }
 #define NUS_SRV_UUID "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
@@ -317,7 +327,19 @@ void setup() {
     initNtpService();
     if (WiFi.status() == WL_CONNECTED) syncInternetNtp();
   }
-  initLoraModule(); initDisplays();
+  initLoraModule();
+  if (cfg.deepSleepEnabled && cfg.loraEnabled) {
+    RTC_DATA_ATTR static uint16_t dsWakeCnt = 0;
+    if (dsWakeCnt % 12 == 0) { sendMeshtasticNodeInfo(false); delay(150); }
+    dsWakeCnt++;
+    sendMeshtasticTelemetry(true, 0xFFFFFFFF, 0); delay(150);
+    sendMeshtasticTelemetry(false, 0xFFFFFFFF, 0); delay(150);
+    if (radio != nullptr) radio->sleep();
+    uint64_t sleepUs = (uint64_t)max((uint16_t)30, cfg.deepSleepSec) * 1000000ULL;
+    esp_sleep_enable_timer_wakeup(sleepUs);
+    esp_deep_sleep_start();
+  }
+  initDisplays();
   if (cfg.radio24Mode == 0) initWebServer();
   xTaskCreatePinnedToCore(bgWorkerTask, "bgWorker", 12288, NULL, 1, NULL, 0);
 }

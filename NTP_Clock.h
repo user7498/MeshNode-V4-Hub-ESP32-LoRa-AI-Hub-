@@ -31,8 +31,13 @@ time_t getCurrentNetEpoch() {
   return state.netEpoch + (millis() - state.lastNetSyncMs) / 1000;
 }
 
+time_t getCurrentLoraEpoch() {
+  if (state.loraEpoch == 0) return 0;
+  return state.loraEpoch + (millis() - state.lastLoraSyncMs) / 1000;
+}
+
 time_t getActiveLocalTime() {
-  time_t utc = (getCurrentGpsEpoch() > 0) ? getCurrentGpsEpoch() : getCurrentNetEpoch();
+  time_t utc = (getCurrentGpsEpoch() > 0) ? getCurrentGpsEpoch() : ((getCurrentNetEpoch() > 0) ? getCurrentNetEpoch() : getCurrentLoraEpoch());
   return (utc > 0) ? (utc + cfg.gmtOffsetSec) : 0;
 }
 
