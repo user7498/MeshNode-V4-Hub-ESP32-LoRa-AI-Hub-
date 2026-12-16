@@ -68,8 +68,11 @@ To compile the project in **Arduino IDE** or **PlatformIO**, install the followi
 
 ---
 
-> 💡 **Concept, Architecture, Hardware Assembly & Testing:** Repository Author  
-> 🤖 **Code Generation & Refactoring:** Google Gemini (AI)
+## 🤝 Credits & AI-Assisted Development
+
+This project is the result of human-AI collaboration:
+* **Concept, System Design & Hardware:** The idea of reviving the IRIT IR-609 clock, hardware selection, functional logic design, wiring, and real-world radio/sensor testing were conceived and executed by the project author.
+* **Software Implementation:** The C++ firmware codebase and web portal interface were written with the assistance of **Google Gemini (AI)** through iterative development guided by the author's specifications.
 
 ---
 
