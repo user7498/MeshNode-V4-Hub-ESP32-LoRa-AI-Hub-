@@ -53,7 +53,7 @@ To compile the project in **Arduino IDE** or **PlatformIO**, install the followi
 ## 🚀 Quick Start
 
 1. Clone the repository or download the source code archive.
-2. Open the project (main `.ino` `MeshNTP_Station.ino` / `.cpp` file and header files `Config.h`, `Display_UI.h`, `LoRa_Weather.h`, `Sensors_NTP.h`, `Web_Portal.h`).
+2. Open the project (main `.ino` file and header files `MeshNTP_Station.ino` / `.cpp` file and header files `Config.h`, `Display_UI.h`, `LoRa_Weather.h`, `Sensors_NTP.h`, `Web_Portal.h`).
 3. *(Optional)* In `Config.h`, specify your home network credentials:
    ```cpp
    #define DEFAULT_WIFI_SSID "Your_WiFi_Name"
