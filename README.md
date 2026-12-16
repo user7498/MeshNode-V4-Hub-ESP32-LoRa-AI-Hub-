@@ -68,6 +68,11 @@ To compile the project in **Arduino IDE** or **PlatformIO**, install the followi
 
 ---
 
+> 💡 **Concept, Architecture, Hardware Assembly & Testing:** Repository Author  
+> 🤖 **Code Generation & Refactoring:** Google Gemini (AI)
+
+---
+
 ## ⚠️ Important Build Note
 
 Before the first compilation, make sure that field and function names across all header files match each other (for example, sensor flags `baroSensorType`/`humSensorType` in `Config.h` and message-sending functions `sendLoraChatMessage` in `LoRa_Weather.h`).
