@@ -119,6 +119,75 @@ bool initBh1750Sensor() {
   sensorWire.endTransmission();
   return true;
 }
+
+static bool magReady = false;
+float calcMagDeclination(double lat, double lon) {
+  float rLat = lat * 0.0174533f, rLon = lon * 0.0174533f;
+  float dec = 11.5f * sinf(rLon - 0.52f) * cosf(rLat * 0.8f) - 4.2f * sinf(2.0f * rLon - 1.1f);
+  return constrain(dec, -30.0f, 35.0f);
+}
+
+bool initCompassSensor() {
+  if (cfg.compassModel == 1) {
+    sensorWire.beginTransmission(0x0D);
+    if (sensorWire.endTransmission() == 0) {
+      sensorWire.beginTransmission(0x0D); sensorWire.write(0x0B); sensorWire.write(0x01); sensorWire.endTransmission();
+      sensorWire.beginTransmission(0x0D); sensorWire.write(0x09); sensorWire.write(0x1D); sensorWire.endTransmission();
+      return true;
+    }
+  } else if (cfg.compassModel == 2) {
+    sensorWire.beginTransmission(0x1E);
+    if (sensorWire.endTransmission() == 0) {
+      sensorWire.beginTransmission(0x1E); sensorWire.write(0x02); sensorWire.write(0x00); sensorWire.endTransmission();
+      return true;
+    }
+  } else if (cfg.compassModel == 3) {
+    sensorWire.beginTransmission(0x10);
+    if (sensorWire.endTransmission() == 0) {
+      sensorWire.beginTransmission(0x10); sensorWire.write(0x4B); sensorWire.write(0x01); sensorWire.endTransmission();
+      sensorWire.beginTransmission(0x10); sensorWire.write(0x4C); sensorWire.write(0x00); sensorWire.endTransmission();
+      return true;
+    }
+  }
+  return false;
+}
+
+void updateHybridCompass() {
+  if (magReady) {
+    int16_t mx = 0, my = 0; bool ok = false;
+    if (cfg.compassModel == 1) {
+      sensorWire.beginTransmission(0x0D); sensorWire.write(0x00); sensorWire.endTransmission(false);
+      if (sensorWire.requestFrom((uint8_t)0x0D, (uint8_t)6) >= 6) {
+        mx = (int16_t)(sensorWire.read() | (sensorWire.read() << 8));
+        my = (int16_t)(sensorWire.read() | (sensorWire.read() << 8));
+        sensorWire.read(); sensorWire.read(); ok = true;
+      }
+    } else if (cfg.compassModel == 2) {
+      sensorWire.beginTransmission(0x1E); sensorWire.write(0x03); sensorWire.endTransmission(false);
+      if (sensorWire.requestFrom((uint8_t)0x1E, (uint8_t)6) >= 6) {
+        mx = (int16_t)((sensorWire.read() << 8) | sensorWire.read());
+        sensorWire.read(); sensorWire.read();
+        my = (int16_t)((sensorWire.read() << 8) | sensorWire.read()); ok = true;
+      }
+    } else if (cfg.compassModel == 3) {
+      sensorWire.beginTransmission(0x10); sensorWire.write(0x42); sensorWire.endTransmission(false);
+      if (sensorWire.requestFrom((uint8_t)0x10, (uint8_t)4) >= 4) {
+        mx = ((int16_t)(sensorWire.read() | (sensorWire.read() << 8))) >> 3;
+        my = ((int16_t)(sensorWire.read() | (sensorWire.read() << 8))) >> 3; ok = true;
+      }
+    }
+    if (ok && (mx != 0 || my != 0)) {
+      float hd = atan2f((float)my, (float)mx) * 57.29578f + cfg.magDeclination + cfg.magMountOffset;
+      while (hd < 0.0f) hd += 360.0f; while (hd >= 360.0f) hd -= 360.0f;
+      state.curHeadingDeg = hd; state.headingValid = true; return;
+    }
+  }
+  if (state.gpsHasFix && gps.speed.isValid() && gps.course.isValid() && gps.speed.kmph() >= 2.5) {
+    state.curHeadingDeg = (float)gps.course.deg();
+    state.headingValid = true;
+  }
+}
+
 float readDs18b20Temp(uint8_t pin) {
   if (pin == 0 || pin == 255) return NAN;
   pinMode(pin, OUTPUT); digitalWrite(pin, LOW); delayMicroseconds(480);
@@ -365,9 +434,16 @@ void readPowerSensors() {
   if (isValidPin(cfg.usbDetectPin)) state.usbPresent = extDigitalRead(cfg.usbDetectPin);
   else if (state.batPct < 0 || Serial) state.usbPresent = true;
   else state.usbPresent = (cfg.batProfile == 3) ? (state.batVolts >= 13.3f) : (state.batVolts >= 4.10f);
+  if (cfg.extBatEnabled && isValidPin(cfg.extBatAdcPin)) {
+    uint32_t emv = analogReadMilliVolts(cfg.extBatAdcPin);
+    state.extBatVolts = (emv / 1000.0f) * cfg.extBatDivMult;
+  } else {
+    state.extBatVolts = 0.0f;
+  }
   bool solChg = (state.solarVolts > state.batVolts + 0.3f) || (cfg.batProfile == 3 && state.batVolts >= 13.2f);
   state.batCharging = (state.batPct >= 0 && state.batPct < 98 && (state.usbPresent || solChg));
 }
+
 void setRelayChannel(uint8_t ch, bool on) {
   if (ch >= 8 || !isValidPin(cfg.relayPins[ch])) return;
   bool lvl = cfg.relayInv[ch] ? !on : on;
@@ -511,7 +587,9 @@ void initSensorsAndGps() {
     sensorWire.begin(cfg.sensorSdaPin, cfg.sensorSclPin);
     initI2cExpanders();
     bmeReady = initBmeBmp280(); ahtReady = initAhtSensor(); shtReady = initSht31Sensor(); bhReady = initBh1750Sensor();
+    magReady = initCompassSensor();
   }
+
   if (cfg.sensorWindModel == 1 && isValidGpio(cfg.sensorWindPin)) {
     pinMode(cfg.sensorWindPin, INPUT_PULLUP); lastWindCalcMs = millis();
     attachInterrupt(digitalPinToInterrupt(cfg.sensorWindPin), onWindPulseIsr, FALLING);
@@ -636,19 +714,28 @@ void updateSensorsAndGps() {
     else { state.launcherIdx = tCell; execLauncherIcon(tCell); }
   }
   if (cfg.launcherBtnPin > 0 && cfg.launcherBtnPin != 255 && cfg.launcherBtnPin != cfg.btnPin) {
-    static unsigned long lBtnDown = 0; static bool lBtnHeld = false;
+    static unsigned long lBtnDown = 0, lLastUp = 0; static bool lBtnHeld = false; static uint8_t lClicks = 0;
     bool pr = (digitalRead(cfg.launcherBtnPin) == LOW);
     if (pr && lBtnDown == 0) { lBtnDown = millis(); lBtnHeld = false; }
-    else if (pr && !lBtnHeld && (millis() - lBtnDown >= 1800)) { lBtnHeld = true; if (state.launcherActive) execLauncherIcon(state.launcherIdx); else { state.launcherActive = true; state.launcherLastActMs = millis(); } }
+    else if (pr && !lBtnHeld && (millis() - lBtnDown >= 1800)) { lBtnHeld = true; lClicks = 0; if (state.launcherActive) execLauncherIcon(state.launcherIdx); else { state.launcherActive = true; state.launcherLastActMs = millis(); } }
     else if (!pr && lBtnDown > 0) {
-      if (!lBtnHeld && (millis() - lBtnDown > 35)) {
-        state.launcherLastActMs = millis();
+      if (!lBtnHeld && (millis() - lBtnDown > 35)) { lClicks++; lLastUp = millis(); }
+      lBtnDown = 0;
+    }
+    if (lClicks > 0 && (millis() - lLastUp > 420)) {
+      uint8_t c = lClicks; lClicks = 0; state.launcherLastActMs = millis();
+      if (c >= 3) {
+        const uint16_t sc[5] = {100, 500, 1000, 5000, 15000};
+        int idx = 0; for (int i = 0; i < 5; i++) if (cfg.radarScaleM == sc[i]) idx = i;
+        cfg.radarScaleM = sc[(idx + 1) % 5]; saveConfig();
+        showOsdPopup(2, "МАСШТАБ: " + (cfg.radarScaleM >= 1000 ? String(cfg.radarScaleM / 1000) + " КМ" : String(cfg.radarScaleM) + " М"), 1500);
+      } else {
         if (!state.launcherActive) state.launcherActive = true;
         else state.launcherIdx = (state.launcherIdx + 1) % 9;
       }
-      lBtnDown = 0;
     }
   }
+
   if (irqDownMs > 0 && (millis() - irqDownMs >= 1800)) {
     irqDownMs = 0; irqClickCount = 0; state.menuLastActMs = millis();
     if (state.launcherActive) execLauncherIcon(state.launcherIdx);

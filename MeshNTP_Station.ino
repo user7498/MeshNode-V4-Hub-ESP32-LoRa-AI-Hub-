@@ -304,6 +304,7 @@ void setup() {
   Serial.begin(115200); delay(300);
   i2cMutex = xSemaphoreCreateMutex();
   loadConfig();
+  syncSavedLoraIds();
   restoreClockOnBoot();
   prefs.begin("mesh_ai_hub", true);
   String savedLogs = prefs.getString("l_logs", "");
@@ -356,7 +357,7 @@ void loop() {
   if (state.rebootRequested || (state.rebootAtMs > 0 && millis() >= state.rebootAtMs)) {
     state.rebootRequested = false; state.rebootAtMs = 0;
     preserveClockNow(false);
-    saveConfig(); delay(100); ESP.restart();
+    delay(250); ESP.restart();
   }
   static unsigned long lastRoamMs = 0, weakSinceMs = 0;
   if (cfg.radio24Mode == 0 && !state.wpsActive && (millis() - lastRoamMs >= 15000UL)) {

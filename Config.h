@@ -2,6 +2,7 @@
 #define CONFIG_H
 #include <Arduino.h>
 #include <Preferences.h>
+#include <LittleFS.h>
 #include <sys/time.h>
 #include <vector>
 
@@ -44,35 +45,38 @@ inline void restoreClockOnBoot() {
 #define SZ_256 256
    #define DEFAULT_WIFI_SSID "Имя_вашего_WiFi"
    #define DEFAULT_WIFI_PASS "Пароль_от_WiFi"
-
 struct LoraNodeData {
   String id;
   String shortName;
   String longName;
   String aliasName;
   String via;
-  float temp;
-  float hum;
-  float press;
-  float wind;
-  float light;
-  float liquid;
-  int rssi;
-  float snr;
+  float temp = NAN;
+  float hum = NAN;
+  float press = NAN;
+  float wind = NAN;
+  int windDir = -1;
+  float light = NAN;
+  float liquid = NAN;
+  int rssi = 0;
+  float snr = 0.0f;
   int batPct = -1;
   float batVolts = 0.0f;
   double lat = 0.0;
   double lon = 0.0;
   int32_t alt = 0;
-  uint8_t hops = 0;
   uint8_t role = 0;
-  uint8_t hwModel = 0;
-  uint16_t covRadiusM = 1000;
-  unsigned long lastSeen;
-  bool selectedForScreen;
-  bool relayToLora = false;
-  uint8_t pubKey[SZ_32];
+  bool isHidden = false;
   bool hasPubKey = false;
+  uint8_t pubKey[32];
+  unsigned long lastSeen = 0;
+  unsigned long lastMeteoMs = 0;
+  unsigned long lastNameReqMs = 0;
+  unsigned long lastTelReqMs = 0;
+  unsigned long lastRelayTxtMs = 0;
+  bool selectedForScreen = false;
+  uint8_t bridgeMode = 0;
+  uint8_t zoneTag = 0;
 };
 
 struct ChatMessage {
@@ -80,7 +84,42 @@ struct ChatMessage {
   String text;
   String timeStr;
   bool isIncomingLora;
+  uint8_t viaMask;
 };
+
+struct AutoConfig {
+  uint8_t powerType = 0; // 0=ДВС, 1=EV-Мозг
+  uint8_t canMode = 0, canPin1 = 0, canPin2 = 0;
+  uint16_t canSpeed = 500;
+  uint8_t tempEngPin = 0, tempCabPin = 0;
+  uint8_t rpmPin = 0, cylCount = 4, speedPin = 0;
+  uint16_t speedPpm = 600;
+  uint8_t fuelPin = 0, fuelMode = 0;
+  uint16_t fuelTankL = 50, fuelR0 = 10, fuelR50 = 150, fuelR100 = 330;
+  float fuelBaseL100 = 8.5f;
+  uint8_t fuelFlapMotPin = 0, fuelFlapSwPin = 0;
+  uint8_t pAccPin = 0, pIgnPin = 0, pBatPin = 0, pGenPin = 0, pPcPin = 0, pHub5vPin = 0;
+  float pDivMult = 5.70f, pGenThr = 13.3f;
+  uint8_t starterLockPin = 0, sirenPin = 0, drlPin = 0;
+  uint8_t rfidCsPin = 0, rfidIrqPin = 0;
+  char rfidUids[SZ_128] = "";
+  uint8_t remoteMode = 0, remotePin = 0;
+  char remoteMac[SZ_32] = "", remotePass[SZ_32] = "";
+  bool remoteParanoid = false;
+  uint8_t doorSwMode = 0, doorFlPin = 0, doorFrPin = 0, doorRlPin = 0, doorRrPin = 0, hoodSwPin = 0, trunkSwPin = 0;
+  uint8_t czType = 0, czOpenPin = 0, czClosePin = 0, czStatPin = 0, cz5wPin = 0, trunkMotPin = 0, hoodMotPin = 0;
+  uint8_t seatDrvPin = 0, seatPasPin = 0, beltDrvPin = 0, beltPasPin = 0;
+  uint8_t liqOilPin = 0, liqCoolPin = 0, liqWashPin = 0;
+  uint8_t revSwPin = 0, sonarTrigPin = 0, sonarEchoPin = 0, buzCabPin = 0, buzRevPin = 0;
+  uint8_t cam1Mode = 0, cam1Pin = 0, cam2Mode = 0, cam2Pin = 0, cam2Fps = 15;
+  uint8_t dashRole = 0, dashSkin = 0, dashLayout = 0, srcSpeed = 0, srcRpm = 0, srcFuel = 0;
+  uint8_t gearMode = 0, gearRPin = 0, gearNPin = 0, gear1Pin = 0, gear2Pin = 0, gear3Pin = 0, gear4Pin = 0, gear5Pin = 0, gear6Pin = 0;
+  uint8_t dashMosi = 0, dashSclk = 0, dashDc = 0, dashBl = 0;
+  uint8_t scrChip[5] = {0}, scrCs[5] = {0}, scrRole[5] = {1, 2, 3, 4, 5};
+  uint8_t evGas1Pin = 0, evGas2Pin = 0, evPwmPin = 0, evBrakePin = 0, evPrndPin = 0;
+  uint8_t evContPrePin = 0, evContMainPin = 0, evDcdcPin = 0, evPumpPin = 0, evChgLockPin = 0;
+};
+
 struct SystemConfig {
   char wifiSsid[SZ_32];
   char wifiPass[SZ_64];
@@ -220,6 +259,29 @@ struct SystemConfig {
   bool ntpScreenEnabled;
   bool chatScreenEnabled;
   bool calScreenEnabled;
+  bool analogClockScreenEnabled;
+  bool analogSecHand;
+  uint8_t analogShape;
+  uint8_t analogBoxPos;
+  uint8_t analogTopFmt;
+  uint8_t analogBotFmt;
+  uint8_t analogLeftFmt;
+  uint8_t analogRightFmt;
+  bool matrixStatusScreenEnabled;
+  bool mapScreenEnabled;
+  double mapSnapLat;
+  double mapSnapLon;
+  uint16_t mapSnapScaleM;
+  bool radarScreenEnabled;
+  uint16_t radarScaleM;
+  uint8_t radarFilter;
+  char radarTargetId[SZ_16];
+  uint8_t compassModel;
+  float magDeclination;
+  int16_t magMountOffset;
+  bool extBatEnabled;
+  uint8_t extBatAdcPin;
+  float extBatDivMult;
   uint8_t ledLoraPin;
   uint8_t ledTimerPin;
   uint8_t ledTempPin;
@@ -275,6 +337,7 @@ struct SystemConfig {
   bool guestPortalEnabled;
   char adminKey[SZ_32];
   int8_t adminRssiMin;
+  AutoConfig car;
 };
 
 struct SystemState {
@@ -379,6 +442,11 @@ struct SystemState {
   uint8_t timeSrcManual = 0;
   time_t loraEpoch = 0;
   unsigned long lastLoraSyncMs = 0;
+  float extBatVolts = 0.0f;
+  float curHeadingDeg = 0.0f;
+  bool headingValid = false;
+  uint8_t manualSubStep = 0;
+  unsigned long manualSubSwitchMs = 0;
 };
 
 extern SystemConfig cfg;
@@ -474,21 +542,22 @@ void deleteWifiEntry(const String &ssid) {
   prefs.end();
 }
 
+void saveConfig();
 void loadConfig() {
   prefs.begin("mesh_ai_hub", true);
   strlcpy(cfg.wifiSsid, prefs.getString("w_ssid", DEFAULT_WIFI_SSID).c_str(), sizeof(cfg.wifiSsid));
   strlcpy(cfg.wifiPass, prefs.getString("w_pass", DEFAULT_WIFI_PASS).c_str(), sizeof(cfg.wifiPass));
-    strlcpy(cfg.apSsid, prefs.getString("ap_ssid", "Meshtastic-ZLA").c_str(), sizeof(cfg.apSsid));
+  strlcpy(cfg.apSsid, prefs.getString("ap_ssid", "Meshtastic-District").c_str(), sizeof(cfg.apSsid));
   strlcpy(cfg.apPass, prefs.getString("ap_pass", "12345678").c_str(), sizeof(cfg.apPass));
-  strlcpy(cfg.ntpPool, prefs.getString("ntp_pool", "ru.pool.ntp.org").c_str(), sizeof(cfg.ntpPool));
-  cfg.gmtOffsetSec = prefs.getInt("gmt_off", 18000);
+  strlcpy(cfg.ntpPool, prefs.getString("ntp_pool", "ru.pool.ntp.org, ntp.ix.ru, pool.ntp.org").c_str(), sizeof(cfg.ntpPool));
+  cfg.gmtOffsetSec = prefs.getInt("gmt_off", 10800);
   cfg.ntpServerEnabled = prefs.getBool("ntp_srv", true);
   cfg.imperialUnits = prefs.getBool("imp_u", false);
   cfg.uiLang = prefs.getUChar("ui_lang", 0);
   cfg.radio24Mode = prefs.getUChar("r24_mode", 0);
   cfg.wifiTxPower = prefs.getUChar("wf_pwr", 2);
   cfg.wifiLongRange = prefs.getBool("wf_lr", false);
-  cfg.manualCarousel = prefs.getBool("man_car", false);
+  cfg.manualCarousel = prefs.getBool("man_car2", false);
   cfg.invertDisplay = prefs.getBool("inv_dsp", false);
   cfg.launcherBtnPin = prefs.getUChar("lnc_btn", 0);
   cfg.launcherScreenEnabled = prefs.getBool("lnc_scr", true);
@@ -614,6 +683,29 @@ void loadConfig() {
   cfg.ntpScreenEnabled = prefs.getBool("sc_ntp", true);
   cfg.chatScreenEnabled = prefs.getBool("sc_chat", true);
   cfg.calScreenEnabled = prefs.getBool("sc_cal", true);
+  cfg.analogClockScreenEnabled = prefs.getBool("sc_aclk", true);
+  cfg.analogSecHand = prefs.getBool("ac_sec", true);
+  cfg.analogShape = prefs.getUChar("ac_shp", 0);
+  cfg.analogBoxPos = prefs.getUChar("ac_bpos", 0);
+  cfg.analogTopFmt = prefs.getUChar("ac_top", 5);
+  cfg.analogBotFmt = prefs.getUChar("ac_bot", 6);
+  cfg.analogLeftFmt = prefs.getUChar("ac_lft", 2);
+  cfg.analogRightFmt = prefs.getUChar("ac_rgt", 3);
+  cfg.matrixStatusScreenEnabled = prefs.getBool("sc_mtx34", true);
+  cfg.mapScreenEnabled = prefs.getBool("sc_map", false);
+  cfg.mapSnapLat = prefs.getDouble("mp_lat", 0.0);
+  cfg.mapSnapLon = prefs.getDouble("mp_lon", 0.0);
+  cfg.mapSnapScaleM = prefs.getUShort("mp_sc", 1000);
+  cfg.radarScreenEnabled = prefs.getBool("sc_rad", false);
+  cfg.radarScaleM = prefs.getUShort("rad_sc", 1000);
+  cfg.radarFilter = prefs.getUChar("rad_flt", 0);
+  strlcpy(cfg.radarTargetId, prefs.getString("rad_tgt", "").c_str(), sizeof(cfg.radarTargetId));
+  cfg.compassModel = prefs.getUChar("cmp_mod", 0);
+  cfg.magDeclination = prefs.getFloat("mag_dec", 0.0f);
+  cfg.magMountOffset = prefs.getShort("mag_off", 0);
+  cfg.extBatEnabled = prefs.getBool("ebat_en", false);
+  cfg.extBatAdcPin = prefs.getUChar("ebat_p", 0);
+  cfg.extBatDivMult = prefs.getFloat("ebat_m", 5.70f);
   cfg.ledLoraPin = prefs.getUChar("ld_lora", 35);
   cfg.ledTimerPin = prefs.getUChar("ld_tmr", 0);
   cfg.ledTempPin = prefs.getUChar("ld_tmp", 0);
@@ -671,7 +763,24 @@ void loadConfig() {
   cfg.guestPortalEnabled = prefs.getBool("gp_en", false);
   strlcpy(cfg.adminKey, prefs.getString("adm_k", "1234").c_str(), sizeof(cfg.adminKey));
   cfg.adminRssiMin = prefs.getChar("adm_rs", -55);
+  prefs.getBytes("car_bin", &cfg.car, sizeof(AutoConfig));
   prefs.end();
+  if (LittleFS.begin(true)) {
+    bool loadedBin = false;
+    if (LittleFS.exists("/config.bin")) {
+      File f = LittleFS.open("/config.bin", FILE_READ);
+      if (f && f.size() == (6 + sizeof(SystemConfig))) {
+        uint32_t magic = 0; uint16_t sz = 0;
+        f.read((uint8_t*)&magic, 4); f.read((uint8_t*)&sz, 2);
+        if (magic == 0x4D455348UL && sz == sizeof(SystemConfig)) {
+          f.read((uint8_t*)&cfg, sizeof(SystemConfig));
+          loadedBin = true;
+        }
+      }
+      if (f) f.close();
+    }
+    if (!loadedBin) saveConfig();
+  }
 }
 
 void saveConfig() {
@@ -687,7 +796,7 @@ void saveConfig() {
   prefs.putUChar("r24_mode", cfg.radio24Mode);
   prefs.putUChar("wf_pwr", cfg.wifiTxPower);
   prefs.putBool("wf_lr", cfg.wifiLongRange);
-  prefs.putBool("man_car", cfg.manualCarousel);
+  prefs.putBool("man_car2", cfg.manualCarousel);
   prefs.putBool("inv_dsp", cfg.invertDisplay);
   prefs.putUChar("lnc_btn", cfg.launcherBtnPin);
   prefs.putBool("lnc_scr", cfg.launcherScreenEnabled);
@@ -813,6 +922,29 @@ void saveConfig() {
   prefs.putBool("sc_ntp", cfg.ntpScreenEnabled);
   prefs.putBool("sc_chat", cfg.chatScreenEnabled);
   prefs.putBool("sc_cal", cfg.calScreenEnabled);
+  prefs.putBool("sc_aclk", cfg.analogClockScreenEnabled);
+  prefs.putBool("ac_sec", cfg.analogSecHand);
+  prefs.putUChar("ac_shp", cfg.analogShape);
+  prefs.putUChar("ac_bpos", cfg.analogBoxPos);
+  prefs.putUChar("ac_top", cfg.analogTopFmt);
+  prefs.putUChar("ac_bot", cfg.analogBotFmt);
+  prefs.putUChar("ac_lft", cfg.analogLeftFmt);
+  prefs.putUChar("ac_rgt", cfg.analogRightFmt);
+  prefs.putBool("sc_mtx34", cfg.matrixStatusScreenEnabled);
+  prefs.putBool("sc_map", cfg.mapScreenEnabled);
+  prefs.putDouble("mp_lat", cfg.mapSnapLat);
+  prefs.putDouble("mp_lon", cfg.mapSnapLon);
+  prefs.putUShort("mp_sc", cfg.mapSnapScaleM);
+  prefs.putBool("sc_rad", cfg.radarScreenEnabled);
+  prefs.putUShort("rad_sc", cfg.radarScaleM);
+  prefs.putUChar("rad_flt", cfg.radarFilter);
+  prefs.putString("rad_tgt", cfg.radarTargetId);
+  prefs.putUChar("cmp_mod", cfg.compassModel);
+  prefs.putFloat("mag_dec", cfg.magDeclination);
+  prefs.putShort("mag_off", cfg.magMountOffset);
+  prefs.putBool("ebat_en", cfg.extBatEnabled);
+  prefs.putUChar("ebat_p", cfg.extBatAdcPin);
+  prefs.putFloat("ebat_m", cfg.extBatDivMult);
   prefs.putUChar("ld_lora", cfg.ledLoraPin);
   prefs.putUChar("ld_tmr", cfg.ledTimerPin);
   prefs.putUChar("ld_tmp", cfg.ledTempPin);
@@ -861,7 +993,20 @@ void saveConfig() {
   prefs.putUShort("ds_sec", cfg.deepSleepSec); prefs.putUChar("sd_cs", cfg.sdCsPin);
   prefs.putBool("gp_en", cfg.guestPortalEnabled); prefs.putString("adm_k", cfg.adminKey);
   prefs.putChar("adm_rs", cfg.adminRssiMin);
+  prefs.putBytes("car_bin", &cfg.car, sizeof(AutoConfig));
   prefs.end();
+  if (LittleFS.begin(true)) {
+    File f = LittleFS.open("/config.bin", FILE_WRITE);
+    if (f) {
+      uint32_t magic = 0x4D455348UL;
+      uint16_t sz = sizeof(SystemConfig);
+      f.write((const uint8_t*)&magic, 4);
+      f.write((const uint8_t*)&sz, 2);
+      f.write((const uint8_t*)&cfg, sizeof(SystemConfig));
+      f.close();
+    }
+  }
   if (strlen(cfg.wifiSsid) > 0) saveWifiEntry(String(cfg.wifiSsid), String(cfg.wifiPass));
 }
 #endif
+

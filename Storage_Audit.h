@@ -12,46 +12,73 @@
 static bool lfsReady = false, sdReady = false;
 SPIClass sdSpi(FSPI);
 
+fs::FS* getDiskFs(const String &drv) {
+  if (drv == "sd" && sdReady) return &SD;
+  return lfsReady ? (fs::FS*)&LittleFS : nullptr;
+}
+
+void ensureBaseDirs(fs::FS *fs) {
+  if (!fs) return;
+  if (!fs->exists("/logs")) fs->mkdir("/logs");
+  if (!fs->exists("/maps")) fs->mkdir("/maps");
+  if (!fs->exists("/audio")) fs->mkdir("/audio");
+}
+
 void initStorageModules() {
-  if (LittleFS.begin(true)) lfsReady = true;
+  if (LittleFS.begin(true)) { lfsReady = true; ensureBaseDirs(&LittleFS); }
   if (cfg.sdCsPin > 0 && cfg.sdCsPin != 255) {
     sdSpi.begin(cfg.loraSckPin, cfg.loraMisoPin, cfg.loraMosiPin, cfg.sdCsPin);
-    if (SD.begin(cfg.sdCsPin, sdSpi, 4000000)) sdReady = true;
+    if (SD.begin(cfg.sdCsPin, sdSpi, 4000000)) { sdReady = true; ensureBaseDirs(&SD); }
   }
 }
 
 void writeAuditRecord(const String &rec) {
   time_t loc = getActiveLocalTime();
-  char fn[24] = "/audit_0000-00-00.txt";
+  char fn[32] = "/logs/0000-00-00.txt";
   if (loc > 0) {
     struct tm ti; gmtime_r(&loc, &ti);
-    snprintf(fn, sizeof(fn), "/%04d-%02d-%02d.txt", ti.tm_year + 1900, ti.tm_mon + 1, ti.tm_mday);
+    snprintf(fn, sizeof(fn), "/logs/%04d-%02d-%02d.txt", ti.tm_year + 1900, ti.tm_mon + 1, ti.tm_mday);
   }
-  fs::FS &fsRef = sdReady ? (fs::FS &)SD : (fs::FS &)LittleFS;
-  if (!sdReady && !lfsReady) return;
-  File f = fsRef.open(fn, FILE_APPEND);
+  fs::FS *fs = sdReady ? (fs::FS*)&SD : (fs::FS*)&LittleFS;
+  if (!fs) return;
+  File f = fs->open(fn, FILE_APPEND);
   if (f) { f.println(rec); f.close(); }
 }
 
-String getStorageStatsJson() {
+bool copyFileCrossDisk(const String &srcDrv, const String &srcPath, const String &dstDrv, const String &dstPath, bool moveMode) {
+  fs::FS *sFs = getDiskFs(srcDrv), *dFs = getDiskFs(dstDrv);
+  if (!sFs || !dFs || !sFs->exists(srcPath)) return false;
+  if (sFs == dFs && moveMode) return sFs->rename(srcPath, dstPath);
+  File in = sFs->open(srcPath, FILE_READ);
+  if (!in || in.isDirectory()) { if (in) in.close(); return false; }
+  File out = dFs->open(dstPath, FILE_WRITE);
+  if (!out) { in.close(); return false; }
+  uint8_t buf[512];
+  while (in.available()) { size_t n = in.read(buf, sizeof(buf)); out.write(buf, n); }
+  in.close(); out.close();
+  if (moveMode) sFs->remove(srcPath);
+  return true;
+}
+
+String getStorageDirJson(const String &drv, String dirPath) {
+  if (!dirPath.startsWith("/")) dirPath = "/" + dirPath;
   size_t lTot = lfsReady ? LittleFS.totalBytes() : 0, lUsed = lfsReady ? LittleFS.usedBytes() : 0;
   uint64_t sTot = sdReady ? SD.totalBytes() : 0, sUsed = sdReady ? SD.usedBytes() : 0;
   String j = "{\"sram\":" + String(ESP.getFreeHeap()) + ",\"psram\":" + String(ESP.getFreePsram()) +
              ",\"lfsOk\":" + String(lfsReady ? 1 : 0) + ",\"lfsUsed\":" + String(lUsed) + ",\"lfsTot\":" + String(lTot) +
              ",\"sdOk\":" + String(sdReady ? 1 : 0) + ",\"sdUsed\":" + String((uint32_t)(sUsed / 1024ULL)) +
-             ",\"sdTot\":" + String((uint32_t)(sTot / 1024ULL)) + ",\"files\":[";
-  fs::FS &fsRef = sdReady ? (fs::FS &)SD : (fs::FS &)LittleFS;
-  if (sdReady || lfsReady) {
-    File root = fsRef.open("/");
-    File file = root.openNextFile();
-    bool first = true;
-    while (file) {
-      if (!file.isDirectory()) {
+             ",\"sdTot\":" + String((uint32_t)(sTot / 1024ULL)) + ",\"items\":[";
+  fs::FS *fs = getDiskFs(drv);
+  if (fs) {
+    File root = fs->open(dirPath);
+    if (root && root.isDirectory()) {
+      File f = root.openNextFile(); bool first = true;
+      while (f) {
         if (!first) j += ",";
-        j += "{\"n\":\"" + String(file.name()) + "\",\"s\":" + String(file.size()) + "}";
-        first = false;
+        String nm = String(f.name()); int sl = nm.lastIndexOf('/'); if (sl >= 0) nm = nm.substring(sl + 1);
+        j += "{\"n\":\"" + nm + "\",\"d\":" + String(f.isDirectory() ? 1 : 0) + ",\"s\":" + String(f.size()) + ",\"t\":" + String((uint32_t)f.getLastWrite()) + "}";
+        first = false; f = root.openNextFile();
       }
-      file = root.openNextFile();
     }
   }
   return j + "]}";

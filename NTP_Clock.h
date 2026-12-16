@@ -67,26 +67,33 @@ String formatDateDMY(time_t t) {
 }
 void syncInternetNtp() {
   if (WiFi.status() != WL_CONNECTED || strlen(cfg.ntpPool) == 0) return;
-  uint8_t pkt[SZ_48];
-  memset(pkt, 0, SZ_48);
-  pkt[IDX_0] = 0x1B;
-  ntpClientUdp.beginPacket(cfg.ntpPool, 123);
-  ntpClientUdp.write(pkt, SZ_48);
-  ntpClientUdp.endPacket();
-
-  unsigned long t0 = millis();
-  while (millis() - t0 < 800) {
-    if (ntpClientUdp.parsePacket() >= SZ_48) {
-      ntpClientUdp.read(pkt, SZ_48);
-      uint32_t sec1900 = ((uint32_t)pkt[IDX_40] << 24) | ((uint32_t)pkt[IDX_40 + 1] << 16) |
-                         ((uint32_t)pkt[IDX_40 + 2] << 8) | (uint32_t)pkt[IDX_40 + 3];
-      if (sec1900 > 2208988800UL) {
-        state.netEpoch = sec1900 - 2208988800UL;
-        state.lastNetSyncMs = millis();
-        state.netTimeSynced = true;
+  String pool = String(cfg.ntpPool);
+  int p = 0;
+  while (p < (int)pool.length()) {
+    int c = pool.indexOf(',', p);
+    String host = (c >= 0) ? pool.substring(p, c) : pool.substring(p);
+    host.trim();
+    if (host.length() > 2) {
+      uint8_t pkt[SZ_48]; memset(pkt, 0, SZ_48); pkt[IDX_0] = 0x1B;
+      if (ntpClientUdp.beginPacket(host.c_str(), 123) == 1) {
+        ntpClientUdp.write(pkt, SZ_48); ntpClientUdp.endPacket();
+        unsigned long t0 = millis();
+        while (millis() - t0 < 700) {
+          if (ntpClientUdp.parsePacket() >= SZ_48) {
+            ntpClientUdp.read(pkt, SZ_48);
+            uint32_t sec1900 = ((uint32_t)pkt[IDX_40] << 24) | ((uint32_t)pkt[IDX_40 + 1] << 16) |
+                               ((uint32_t)pkt[IDX_40 + 2] << 8) | (uint32_t)pkt[IDX_40 + 3];
+            if (sec1900 > 2208988800UL) {
+              state.netEpoch = sec1900 - 2208988800UL;
+              state.lastNetSyncMs = millis();
+              state.netTimeSynced = true;
+              return;
+            }
+          }
+        }
       }
-      break;
     }
+    if (c < 0) break; else p = c + 1;
   }
 }
 

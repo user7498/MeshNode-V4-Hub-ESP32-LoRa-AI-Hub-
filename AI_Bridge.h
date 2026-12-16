@@ -7,12 +7,26 @@
 #include "Config.h"
 #include "NTP_Clock.h"
 
-void addChatMessage(const String &sender, const String &text, bool isIncomingLora) {
+void addChatMessage(const String &sender, const String &text, bool isIncomingLora, uint8_t viaBit = 0) {
+  if (text.length() == 0) return;
+  int br = sender.indexOf(" [!");
+  String cleanSender = (br > 0) ? sender.substring(0, br) : sender;
+  if (isIncomingLora && viaBit > 0) {
+    int startIdx = max(0, (int)state.chatHistory.size() - 12);
+    for (int i = (int)state.chatHistory.size() - 1; i >= startIdx; i--) {
+      ChatMessage &prev = state.chatHistory.at(i);
+      if (prev.isIncomingLora && prev.sender == cleanSender && prev.text == text) {
+        prev.viaMask |= viaBit;
+        return;
+      }
+    }
+  }
   ChatMessage m;
-  m.sender = sender;
+  m.sender = cleanSender;
   m.text = text;
   m.timeStr = getNowTimeHM();
   m.isIncomingLora = isIncomingLora;
+  m.viaMask = viaBit;
   state.chatHistory.push_back(m);
   if (state.chatHistory.size() > 25) state.chatHistory.erase(state.chatHistory.begin());
   state.newChatAlert = true;
