@@ -53,7 +53,7 @@
 ## 🚀 Быстрый старт
 
 1. Клонируйте репозиторий или скачайте архив с исходным кодом.
-2. Откройте проект (основной файл `.ino` / `.cpp` и заголовочные файлы `Config.h`, `Display_UI.h`, `LoRa_Weather.h`, `Sensors_NTP.h`, `Web_Portal.h`).
+2. Откройте проект (основной файл `.ino` - `MeshNTP_Station.ino` / `.cpp` и заголовочные файлы `Config.h`, `Display_UI.h`, `LoRa_Weather.h`, `Sensors_NTP.h`, `Web_Portal.h`).
 3. *(Опционально)* В файле `Config.h` укажите данные вашей домашней сети:
    ```cpp
    #define DEFAULT_WIFI_SSID "Имя_вашего_WiFi"
