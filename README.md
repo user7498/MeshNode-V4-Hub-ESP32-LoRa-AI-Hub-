@@ -1,4 +1,4 @@
-**English** | [Русский](README.ru.md)
+**English** | [Русский](Readme.ru.md)
 
 # 📡 MeshNode V4 Hub — Smart LoRa, GPS, NTP, and AI Hub on ESP32-S3
 # MeshNode-V4-Hub-ESP32-LoRa-AI-Hub-
