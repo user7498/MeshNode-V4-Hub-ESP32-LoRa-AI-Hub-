@@ -1,3 +1,5 @@
+[English](README.md) | **Русский**
+
 # 📡 MeshNode V4 Hub — Умный LoRa, GPS, NTP и AI-хаб на ESP32-S3
 # MeshNode-V4-Hub-ESP32-LoRa-AI-Hub-
 Умный LoRa/GPS/NTP метео-хаб и ассистент на базе ESP32-S3 (Heltec V4) с веб-порталом и интеграцией ИИ (KoboldCpp).
