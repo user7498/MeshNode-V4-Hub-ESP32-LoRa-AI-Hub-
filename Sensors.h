@@ -224,7 +224,78 @@ float readDs18b20Temp(uint8_t pin) {
   float t = raw / 16.0f;
   return (t > -55.0f && t < 125.0f) ? t : NAN;
 }
+TwoWire extSensWire(1);
+static bool extWire1Inited = false;
+
+void readExtI2cSensors() {
+  bool anyActive = false;
+  for (int i = 0; i < 4; i++) if (cfg.extSens[i].model > 0) anyActive = true;
+  if (!anyActive) return;
+  uint8_t sda = (cfg.extI2cSda > 0 && cfg.extI2cSda != 255) ? cfg.extI2cSda : cfg.sensorSdaPin;
+  uint8_t scl = (cfg.extI2cScl > 0 && cfg.extI2cScl != 255) ? cfg.extI2cScl : cfg.sensorSclPin;
+  if (sda == 0 || sda == 255 || scl == 0 || scl == 255) return;
+  TwoWire *w = &sensorWire;
+  if (sda != cfg.sensorSdaPin || scl != cfg.sensorSclPin) {
+    if (!extWire1Inited) { extSensWire.begin(sda, scl, 50000UL); extWire1Inited = true; }
+    w = &extSensWire;
+  }
+  for (int i = 0; i < 4; i++) {
+    uint8_t m = cfg.extSens[i].model;
+    if (m == 0) { state.extTemp[i] = NAN; state.extHum[i] = NAN; state.extPress[i] = NAN; continue; }
+    float t = NAN, h = NAN, p = NAN;
+    if (m == 1 || m == 2) { // SHT31 (0x44 / 0x45)
+      uint8_t ad = (m == 2) ? 0x45 : 0x44;
+      w->beginTransmission(ad); w->write(0x2C); w->write(0x06);
+      if (w->endTransmission() == 0) {
+        delay(18);
+        if (w->requestFrom(ad, (uint8_t)6) >= 6) {
+          uint16_t rt = (w->read() << 8) | w->read(); w->read();
+          uint16_t rh = (w->read() << 8) | w->read(); w->read();
+          t = -45.0f + 175.0f * (rt / 65535.0f); h = 100.0f * (rh / 65535.0f);
+        }
+      }
+    } else if (m == 3) { // SHT40 / SHT45 (0x44)
+      w->beginTransmission(0x44); w->write(0xFD);
+      if (w->endTransmission() == 0) {
+        delay(12);
+        if (w->requestFrom((uint8_t)0x44, (uint8_t)6) >= 6) {
+          uint16_t rt = (w->read() << 8) | w->read(); w->read();
+          uint16_t rh = (w->read() << 8) | w->read(); w->read();
+          t = -45.0f + 175.0f * (rt / 65535.0f);
+          h = constrain(-6.0f + 125.0f * (rh / 65535.0f), 0.0f, 100.0f);
+        }
+      }
+    } else if (m == 4 || m == 5) { // BME280 / BMP280 (0x76 / 0x77)
+      uint8_t ad = (m == 5) ? 0x77 : 0x76;
+      w->beginTransmission(ad); w->write(0xD0);
+      if (w->endTransmission(false) == 0 && w->requestFrom(ad, (uint8_t)1) >= 1) {
+        uint8_t id = w->read();
+        if (id == 0x60 || id == 0x58) {
+          auto r16 = [&](uint8_t r) -> uint16_t { w->beginTransmission(ad); w->write(r); w->endTransmission(false); w->requestFrom(ad, (uint8_t)2); uint8_t l = w->read(); return (w->read() << 8) | l; };
+          uint16_t t1 = r16(0x88); int16_t t2 = (int16_t)r16(0x8A), t3 = (int16_t)r16(0x8C);
+          uint16_t p1 = r16(0x8E); int16_t p2 = (int16_t)r16(0x90), p3 = (int16_t)r16(0x92), p4 = (int16_t)r16(0x94), p5 = (int16_t)r16(0x96), p6 = (int16_t)r16(0x98), p7 = (int16_t)r16(0x9A), p8 = (int16_t)r16(0x9C), p9 = (int16_t)r16(0x9E);
+          w->beginTransmission(ad); w->write(0xF4); w->write(0x27); w->endTransmission(); delay(12);
+          w->beginTransmission(ad); w->write(0xF7); w->endTransmission(false);
+          if (w->requestFrom(ad, (uint8_t)6) >= 6) {
+            int32_t ap = ((uint32_t)w->read() << 12) | ((uint32_t)w->read() << 4) | (w->read() >> 4);
+            int32_t at = ((uint32_t)w->read() << 12) | ((uint32_t)w->read() << 4) | (w->read() >> 4);
+            int32_t v1 = ((((at >> 3) - (t1 << 1))) * t2) >> 11;
+            int32_t v2 = (((((at >> 4) - t1) * ((at >> 4) - t1)) >> 12) * t3) >> 14;
+            int32_t tf = v1 + v2; t = ((tf * 5 + 128) >> 8) / 100.0f;
+            int64_t x1 = (int64_t)tf - 128000, x2 = x1 * x1 * p6 + ((x1 * p5) << 17) + ((int64_t)p4 << 35);
+            x1 = ((x1 * x1 * p3) >> 8) + ((x1 * p2) << 12); x1 = (((((int64_t)1) << 47) + x1)) * p1 >> 33;
+            if (x1 != 0) { int64_t pr = 1048576 - ap; pr = (((pr << 31) - x2) * 3125) / x1; x1 = ((int64_t)p9 * (pr >> 13) * (pr >> 13)) >> 25; x2 = ((int64_t)p8 * pr) >> 19; p = ((((pr + x1 + x2) >> 8) + ((int64_t)p7 << 4)) / 256.0f) * 0.00750062f; }
+          }
+        }
+      }
+    }
+    state.extTemp[i] = t; state.extHum[i] = h; state.extPress[i] = p;
+    if (!isnan(t) || !isnan(h) || !isnan(p)) state.extLastMs[i] = millis();
+  }
+}
+
 void readLocalWeatherSensors() {
+  readExtI2cSensors();
   state.ledTempFlashUntil = millis() + 80UL;
   float tBaro = NAN, hBaro = NAN, pMm = NAN, tAht = NAN, hAht = NAN;
   if (bmeReady) {
@@ -308,6 +379,8 @@ void readLocalWeatherSensors() {
     if (sensorWire.available() >= 2) state.homeLight = ((sensorWire.read() << 8) | sensorWire.read()) / 1.2f;
   } else if (cfg.sensorLightModel == 2 && cfg.sensorLightPin > 0 && cfg.sensorLightPin != 255) {
     state.homeLight = (analogRead(cfg.sensorLightPin) / 4095.0f) * 1000.0f;
+  } else if (cfg.solarMode == 1 && cfg.solarAdcPin > 0 && cfg.solarAdcPin != 255) {
+    state.homeLight = state.solarVolts * ((cfg.solarLuxMult > 0.1f) ? cfg.solarLuxMult : 200.0f);
   } else state.homeLight = NAN;
   if (cfg.sensorWindModel == 1 && cfg.sensorWindPin > 0 && cfg.sensorWindPin != 255) {
     unsigned long dt = millis() - lastWindCalcMs;
@@ -361,7 +434,13 @@ bool initI2cExpanders() {
 }
 
 bool isValidPin(uint8_t p) { return (p > 0 && p != 255); }
-#define isValidGpio isValidPin
+bool isValidGpio(uint8_t p) {
+  if (p == 0 || p > 48) return false;
+#if CONFIG_IDF_TARGET_ESP32S3
+  if (p >= 26 && p <= 32) return false;
+#endif
+  return true;
+}
 
 void extAnalogWrite(uint8_t p, uint8_t val) {
   if (!isValidPin(p)) return;
@@ -417,6 +496,26 @@ int calcBatteryCurvePct(float v) {
   return 100;
 }
 
+extern String formatDateDMY(time_t t);
+extern String formatTimeHMS(time_t t);
+
+void appendPowerLog(const String &evText) {
+  if (!LittleFS.begin(true)) return;
+  if (LittleFS.exists("/power_log.csv")) {
+    File chk = LittleFS.open("/power_log.csv", FILE_READ);
+    size_t sz = chk ? chk.size() : 0;
+    if (chk) chk.close();
+    if (sz > 16384) LittleFS.remove("/power_log.csv");
+  }
+  File f = LittleFS.open("/power_log.csv", FILE_APPEND);
+  if (!f) return;
+  time_t loc = getActiveLocalTime();
+  String dtStr = (loc > 0) ? (formatDateDMY(loc) + " " + formatTimeHMS(loc)) : ("UP:" + String(millis() / 1000UL) + "s");
+  f.printf("%s;%s;%d%%;%.2fV;%d%%;%.2fV\n",
+    dtStr.c_str(), evText.c_str(), state.batPct, state.batVolts, state.solarPct, state.extBatVolts);
+  f.close();
+}
+
 void readPowerSensors() {
   if (isValidPin(cfg.batAdcPin)) {
     if (cfg.batAdcPin == 1) { pinMode(37, OUTPUT); digitalWrite(37, HIGH); delay(2); }
@@ -430,9 +529,10 @@ void readPowerSensors() {
     state.solarVolts = (smv / 1000.0f) * 2.0f;
     float maxV = (cfg.solarMaxV > 1.0f) ? cfg.solarMaxV : 6.0f;
     state.solarPct = constrain((int)lroundf((state.solarVolts / maxV) * 100.0f), 0, 100);
+    if (cfg.solarMode == 1) state.homeLight = state.solarVolts * ((cfg.solarLuxMult > 0.1f) ? cfg.solarLuxMult : 200.0f);
   } else { state.solarVolts = 0.0f; state.solarPct = -1; }
   if (isValidPin(cfg.usbDetectPin)) state.usbPresent = extDigitalRead(cfg.usbDetectPin);
-  else if (state.batPct < 0 || Serial) state.usbPresent = true;
+  else if (state.batPct < 0) state.usbPresent = true;
   else state.usbPresent = (cfg.batProfile == 3) ? (state.batVolts >= 13.3f) : (state.batVolts >= 4.10f);
   if (cfg.extBatEnabled && isValidPin(cfg.extBatAdcPin)) {
     uint32_t emv = analogReadMilliVolts(cfg.extBatAdcPin);
@@ -442,6 +542,39 @@ void readPowerSensors() {
   }
   bool solChg = (state.solarVolts > state.batVolts + 0.3f) || (cfg.batProfile == 3 && state.batVolts >= 13.2f);
   state.batCharging = (state.batPct >= 0 && state.batPct < 98 && (state.usbPresent || solChg));
+
+  static bool pwrInitDone = false;
+  static int lastLoggedBatStep = -1;
+  static bool prevSolarOn = false;
+  bool extNow = state.usbPresent || solChg || (state.extBatVolts > 5.0f);
+  if (!pwrInitDone) {
+    pwrInitDone = true;
+    state.prevExtPwrPresent = extNow;
+    prevSolarOn = solChg;
+    if (!extNow && state.batPct >= 0) state.batDischStartMs = millis();
+    if (state.batPct >= 0) lastLoggedBatStep = state.batPct / 10;
+    appendPowerLog(extNow ? "Старт от внешнего питания" : "Старт от АКБ");
+  } else {
+    if (extNow != state.prevExtPwrPresent) {
+      state.prevExtPwrPresent = extNow;
+      if (!extNow) {
+        state.batDischStartMs = millis();
+        appendPowerLog("Отключена зарядка (работа от АКБ)");
+      } else {
+        unsigned long mins = (state.batDischStartMs > 0) ? ((millis() - state.batDischStartMs) / 60000UL) : 0;
+        state.batDischStartMs = 0;
+        appendPowerLog("Подключена зарядка (от АКБ: " + String(mins) + " мин)");
+      }
+    }
+    if (solChg != prevSolarOn) {
+      prevSolarOn = solChg;
+      appendPowerLog(solChg ? "Солнечная панель: заряд активен" : "Солнечная панель: нет заряда");
+    }
+    if (state.batPct >= 0 && (state.batPct / 10) != lastLoggedBatStep) {
+      lastLoggedBatStep = state.batPct / 10;
+      appendPowerLog(state.batCharging ? ("Заряд АКБ: " + String(state.batPct) + "%") : ("Разряд АКБ: " + String(state.batPct) + "%"));
+    }
+  }
 }
 
 void setRelayChannel(uint8_t ch, bool on) {
@@ -543,23 +676,49 @@ void updateStatusLeds() {
   }
   bool fastBlink = ((now / 150UL) % 2 == 0);
   int dt = state.diagLedTarget; bool de = state.diagLedIsErr;
-  writeSingleLedPwm(cfg.ledLoraPin, (dt == 3 && de) || (now < state.ledLoraFlashUntil), (dt == 3 && de));
-  writeSingleLedPwm(cfg.ledMqttPin, (dt == 4 && de) || state.mqttConnected, (dt == 4 && de));
+  uint8_t p1[14] = { cfg.ledLoraPin, cfg.ledMqttPin, cfg.ledWifiPin, cfg.ledBlePin, cfg.ledGpsPin, cfg.ledUsbPin, cfg.ledChgPin, cfg.ledBatPin, cfg.ledAlarmPin, cfg.ledTimerPin, cfg.ledAiPin, cfg.ledNetPin, cfg.ledExtBatPin, cfg.ledSolarPin };
+  auto setInd = [&](int idx, uint8_t cSt, bool isErr, uint8_t customPwm = 0) {
+    uint8_t rPin = p1[idx], gPin = cfg.ledPin2[idx], pol = cfg.ledPol[idx];
+    if (!isValidPin(rPin)) return;
+    if (pol == 0 || !isValidPin(gPin)) { writeSingleLedPwm(rPin, cSt > 0, isErr, customPwm); return; }
+    uint8_t pwm = (customPwm > 0) ? customPwm : getLedPwmLevel(isErr);
+    if (pol == 1) { extAnalogWrite(rPin, cSt == 1 ? pwm : 0); extAnalogWrite(gPin, cSt == 2 ? pwm : 0); }
+    else if (pol == 2) { extAnalogWrite(rPin, cSt == 1 ? (255 - pwm) : 255); extAnalogWrite(gPin, cSt == 2 ? (255 - pwm) : 255); }
+    else {
+      if (cSt == 1) { extDigitalWrite(gPin, false); extAnalogWrite(rPin, pwm); }
+      else if (cSt == 2) { extDigitalWrite(rPin, false); extAnalogWrite(gPin, pwm); }
+      else { extDigitalWrite(rPin, false); extDigitalWrite(gPin, false); }
+    }
+  };
+  bool loraErr = (dt == 3 && de), loraTx = (now < state.ledLoraTxFlashUntil), loraRx = (now < state.ledLoraFlashUntil);
+  setInd(0, (loraErr || loraTx) ? 1 : (loraRx ? 2 : 0), loraErr);
+  setInd(1, (dt == 4 && de) ? 1 : (state.mqttConnected ? 2 : 0), (dt == 4 && de));
   bool wfOn = (cfg.radio24Mode == 0) && ((WiFi.status() == WL_CONNECTED) || ((now % 2000UL) < 80UL));
-  writeSingleLedPwm(cfg.ledWifiPin, (dt == 0 && de) || wfOn, (dt == 0 && de));
+  setInd(2, (dt == 0 && de) ? 1 : (wfOn ? 2 : 0), (dt == 0 && de));
   bool bleOn = (cfg.radio24Mode == 1) && (((now % 1500UL) < 90UL) || (((now % 1500UL) >= 200UL) && ((now % 1500UL) < 290UL)));
-  writeSingleLedPwm(cfg.ledBlePin, bleOn, false);
-  writeSingleLedPwm(cfg.ledGpsPin, (dt == 1 && de) || state.gpsHasFix, (dt == 1 && de));
-  writeSingleLedPwm(cfg.ledUsbPin, state.usbPresent, false);
-  uint8_t chgPwm = state.batCharging ? (uint8_t)(20 + 200 * (0.5f + 0.5f * sinf(now / 600.0f))) : 0;
-  writeSingleLedPwm(cfg.ledChgPin, state.batCharging, false, chgPwm);
-  bool onBat = (!state.usbPresent && state.batPct >= 0);
-  bool lowBatBlink = (onBat && state.batPct < 20) ? ((now / 400UL) % 2 == 0) : onBat;
-  writeSingleLedPwm(cfg.ledBatPin, lowBatBlink, (onBat && state.batPct < 20));
-  writeSingleLedPwm(cfg.ledAlarmPin, state.alarmRinging ? fastBlink : cfg.alarmEnabled, state.alarmRinging);
-  writeSingleLedPwm(cfg.ledTimerPin, state.timerRinging ? fastBlink : state.timerRunning, state.timerRinging);
-  writeSingleLedPwm(cfg.ledAiPin, (dt == 7 && de) || (state.pcOnline && state.runtimeAiName.length() > 0), (dt == 7 && de));
-  writeSingleLedPwm(cfg.ledNetPin, (dt == 2 && de) || state.netTimeSynced, (dt == 2 && de));
+  setInd(3, bleOn ? 2 : 0, false);
+  setInd(4, (dt == 1 && de) ? 1 : (state.gpsHasFix ? 2 : 0), (dt == 1 && de));
+  bool usbDataActive = state.usbPresent && (Serial || state.pcOnline);
+  setInd(5, !state.usbPresent ? 0 : (usbDataActive ? 2 : 1), false);
+  uint8_t chgPwm = state.batCharging ? (uint8_t)(40 + 200 * (0.5f + 0.5f * sinf(now / 600.0f))) : 0;
+  uint8_t chgSt = (state.batPct < 0 && state.batVolts < 0.5f) ? 0 : (state.batCharging ? 1 : (state.batPct >= 98 ? 2 : 0));
+  setInd(6, chgSt, false, state.batCharging ? chgPwm : 0);
+  uint8_t batSt = 0; bool batErr = false;
+  if (state.batPct >= 0) {
+    if (state.batPct <= 10) { batSt = ((now / 300UL) % 2 == 0) ? 1 : 0; batErr = true; }
+    else if (state.batPct <= 20) { batSt = ((now / 450UL) % 2 == 0) ? 2 : 0; batErr = true; }
+    else batSt = 2;
+  }
+  setInd(7, batSt, batErr);
+  setInd(8, state.alarmRinging ? (fastBlink ? 1 : 0) : (cfg.alarmEnabled ? 2 : 0), state.alarmRinging);
+  setInd(9, state.timerRinging ? (fastBlink ? 1 : 0) : (state.timerRunning ? 2 : 0), state.timerRinging);
+  bool aiConn = (state.pcOnline && state.runtimeAiName.length() > 0);
+  setInd(10, aiConn ? 2 : 1, (dt == 7 && de) || !aiConn);
+  setInd(11, (dt == 2 && de) ? 1 : (state.netTimeSynced ? 2 : 0), (dt == 2 && de));
+  uint8_t ebSt = (cfg.extBatEnabled && state.extBatVolts > 1.0f) ? (state.extBatVolts < 11.2f ? (((now / 350UL) % 2 == 0) ? 1 : 0) : 2) : 0;
+  setInd(12, ebSt, ebSt == 1);
+  uint8_t solSt = (state.solarPct > 5) ? ((cfg.solarMode == 1 || state.solarPct >= 50) ? 2 : 1) : 0;
+  setInd(13, solSt, false);
   updateAiRgbBar(now, de);
 }
 void initSensorsAndGps() {
@@ -609,9 +768,10 @@ void showOsdPopup(uint8_t tp, const String &txt, uint32_t ms = 2200) {
 }
 uint8_t getMenuCount() {
   if (state.menuLevel == 0) return 7;
-  if (state.menuLevel == 1) return (state.menuSub == 1) ? 5 : ((state.menuSub == 4) ? 3 : 4);
+  if (state.menuLevel == 1) return (state.menuSub == 1 || state.menuSub == 5) ? 6 : ((state.menuSub == 4) ? 3 : 4);
   return (state.menuSub == 0) ? 6 : ((state.menuSub == 1) ? 3 : 6);
 }
+
 void adjustManualDateTime(uint8_t field) {
   time_t loc = getActiveLocalTime(); if (loc < 1700000000L) loc = 1767225600L;
   struct tm ti; gmtime_r(&loc, &ti);
@@ -627,14 +787,15 @@ void execMenuAction() {
   uint8_t lv = state.menuLevel, sb = state.menuSub, ix = state.menuIdx;
    if (lv == 0) {
     if (ix == 0) state.menuOpen = false;
-    else if (ix == 5) { state.menuOpen = false; state.rebootRequested = true; }
-    else if (ix == 6) { cfg.uiLang = (cfg.uiLang == 0) ? 1 : 0; saveConfig(); }
+    else if (ix == 6) { state.menuOpen = false; state.rebootRequested = true; }
     else { state.menuLevel = 1; state.menuSub = ix; state.menuIdx = 0; }
   }
+
  else if (lv == 1) {
     if (ix == 0) { state.menuLevel = 0; state.menuIdx = sb; }
     else if (sb == 1) {
       if (ix <= 3) { uint8_t m = ix - 1; cfg.radio24Mode = m; state.menuOpen = false; showOsdPopup(6, m == 0 ? "Wi-Fi ВКЛ" : (m == 1 ? "BLE ВКЛ" : "2.4G ВЫКЛ"), 1800); state.rebootAtMs = millis() + 1600UL; }
+      else if (ix == 4) { extern void startManualApMode(); state.menuOpen = false; startManualApMode(); showOsdPopup(6, "AP: 192.168.4.1", 3500); }
       else { extern void startWpsPbc(); state.menuOpen = false; startWpsPbc(); showOsdPopup(6, "WPS ПОИСК 2 МИН...", 4000); }
     }
     else if (sb == 2) { state.menuLevel = 2; state.menuSub = ix - 1; state.menuIdx = 0; }
@@ -704,7 +865,7 @@ bool readTouchCell(uint8_t &outCell) {
   return (outCell < 9);
 }
 
-void updateSensorsAndGps() {
+void updateUiInputsFast() {
   if (state.menuOpen && (millis() - state.menuLastActMs > 20000UL)) state.menuOpen = false;
   if (state.launcherActive && (millis() - state.launcherLastActMs > 30000UL)) state.launcherActive = false;
   static unsigned long lastTouchMs = 0; uint8_t tCell = 0;
@@ -744,6 +905,12 @@ void updateSensorsAndGps() {
   }
   if (irqClickCount > 0 && (millis() - irqLastUpMs > 450)) {
     uint8_t clicks = irqClickCount; irqClickCount = 0; state.menuLastActMs = millis();
+    bool screenWasSleeping = state.oledManualSleep || (cfg.intOledSleepMode == 1 && millis() >= state.intOledWakeUntilMs && !state.menuOpen);
+    if (screenWasSleeping) {
+      state.oledManualSleep = false;
+      state.intOledWakeUntilMs = millis() + 30000UL;
+      return;
+    }
     if (state.alarmRinging || state.timerRinging) { state.alarmRinging = false; stopTimer(); }
     else if (state.launcherActive) { state.launcherLastActMs = millis(); state.launcherIdx = (state.launcherIdx + 1) % 9; }
     else if (state.menuOpen) { state.menuIdx = (state.menuIdx + 1) % getMenuCount(); }
@@ -751,13 +918,18 @@ void updateSensorsAndGps() {
     else if (clicks == 2) { if (state.chatSlideActive) { state.unreadMeshMsg = false; showOsdPopup(2, "ПРОЧИТАНО"); } else { triggerNodeScan(); showOsdPopup(2, "ПОИСК НОД..."); } }
     else if (clicks == 3) { uint8_t b = (cfg.internalOledBrightness < 64) ? 64 : ((cfg.internalOledBrightness < 128) ? 128 : ((cfg.internalOledBrightness < 200) ? 200 : 255)); if (cfg.internalOledBrightness >= 250) b = 30; cfg.internalOledBrightness = b; cfg.extDispBrightness = b; state.brightnessDirty = true; saveConfig(); showOsdPopup(3, "ЯРКОСТЬ: " + String((b * 100) / 255) + "%"); }
     else if (clicks == 4) { cfg.alarmEnabled = !cfg.alarmEnabled; saveConfig(); showOsdPopup(4, cfg.alarmEnabled ? "БУДИЛЬНИК: ВКЛ" : "БУДИЛЬНИК: ВЫКЛ"); }
-    else if (clicks == 5) { showOsdPopup(5, "1:Сл 2:Скан 3:Ярк 4:Буд 6:2.4G 7:Пог 8:Инв 9:Тмр 10:А/Р", 5500); }
+    else if (clicks == 5) { state.oledManualSleep = true; state.intOledWakeUntilMs = 0; }
     else if (clicks == 6) { cfg.radio24Mode = (cfg.radio24Mode + 1) % 3; showOsdPopup(6, cfg.radio24Mode == 0 ? "Wi-Fi ВКЛ" : (cfg.radio24Mode == 1 ? "BLE ВКЛ" : "2.4G ВЫКЛ"), 1800); state.rebootAtMs = millis() + 1600UL; }
     else if (clicks == 7) { state.weatherOk = false; showOsdPopup(7, "ОБНОВЛЕНИЕ ПОГОДЫ..."); }
     else if (clicks == 8) { cfg.invertDisplay = !cfg.invertDisplay; saveConfig(); showOsdPopup(8, cfg.invertDisplay ? "ИНВЕРСИЯ: ВКЛ" : "ИНВЕРСИЯ: ВЫКЛ"); }
     else if (clicks == 9) { if (state.timerRunning) { stopTimer(); showOsdPopup(9, "ТАЙМЕР: СТОП"); } else { startTimerSec(300); showOsdPopup(9, "ТАЙМЕР: 5 МИН"); } }
     else if (clicks >= 10) { cfg.manualCarousel = !cfg.manualCarousel; saveConfig(); showOsdPopup(10, cfg.manualCarousel ? "РЕЖИМ: Р" : "РЕЖИМ: А"); }
   }
+  updateRelays();
+  updateStatusLeds();
+}
+
+void updateSlowSensorsAndGps() {
   if (cfg.gpsEnabled && isValidGpio(cfg.gpsPwrPin)) {
     while (gpsSerial.available() > 0) {
       if (gps.encode(gpsSerial.read())) {
@@ -774,6 +946,10 @@ void updateSensorsAndGps() {
   }
   static unsigned long lastSensMs = 0;
   if (millis() - lastSensMs >= 5000) { lastSensMs = millis(); readLocalWeatherSensors(); readPowerSensors(); }
-  updateStatusLeds();
+}
+
+void updateSensorsAndGps() {
+  updateUiInputsFast();
+  updateSlowSensorsAndGps();
 }
 #endif

@@ -65,8 +65,49 @@ String formatDateDMY(time_t t) {
   char b[IDX_15]; snprintf(b, sizeof(b), "%02d.%02d.%04d", ti.tm_mday, ti.tm_mon + 1, ti.tm_year + 1900);
   return String(b);
 }
+void saveEpochToNvs(time_t ep) {
+  if (ep <= 1700000000L) return;
+  static time_t lastSavedEp = 0;
+  if (abs((long)(ep - lastSavedEp)) < 600L) return;
+  lastSavedEp = ep;
+  prefs.begin("mesh_ai_hub", false);
+  prefs.putULong("last_ep", (uint32_t)ep);
+  prefs.end();
+}
+
+void restoreEpochFromNvs() {
+  if (state.netEpoch > 0 || state.gpsEpoch > 0 || state.loraEpoch > 0) return;
+  prefs.begin("mesh_ai_hub", true);
+  uint32_t savedEp = prefs.getULong("last_ep", 0);
+  prefs.end();
+  if (savedEp > 1700000000UL) {
+    state.loraEpoch = (time_t)savedEp;
+    state.lastLoraSyncMs = millis();
+  }
+}
+
+bool checkRealInternet() {
+  if (WiFi.status() != WL_CONNECTED) { state.hasInternet = false; return false; }
+  static unsigned long lastChkMs = 0;
+  if (lastChkMs > 0 && millis() - lastChkMs < 30000UL) return state.hasInternet;
+  lastChkMs = millis();
+  WiFiClient probe;
+  if (cfg.proxyType > 0 && strlen(cfg.proxyHost) > 0 && cfg.proxyPort > 0) {
+    state.hasInternet = probe.connect(cfg.proxyHost, cfg.proxyPort, 250);
+  } else {
+    IPAddress testIp(77, 88, 8, 8);
+    state.hasInternet = probe.connect(testIp, 53, 250);
+  }
+  probe.stop();
+  return state.hasInternet;
+}
+
 void syncInternetNtp() {
-  if (WiFi.status() != WL_CONNECTED || strlen(cfg.ntpPool) == 0) return;
+  restoreEpochFromNvs();
+  if (WiFi.status() != WL_CONNECTED || strlen(cfg.ntpPool) == 0 || !checkRealInternet()) {
+    if (state.lastNtpOkMs == 0 || millis() - state.lastNtpOkMs > 7200000UL) state.netTimeSynced = false;
+    return;
+  }
   String pool = String(cfg.ntpPool);
   int p = 0;
   while (p < (int)pool.length()) {
@@ -78,7 +119,7 @@ void syncInternetNtp() {
       if (ntpClientUdp.beginPacket(host.c_str(), 123) == 1) {
         ntpClientUdp.write(pkt, SZ_48); ntpClientUdp.endPacket();
         unsigned long t0 = millis();
-        while (millis() - t0 < 700) {
+        while (millis() - t0 < 400) {
           if (ntpClientUdp.parsePacket() >= SZ_48) {
             ntpClientUdp.read(pkt, SZ_48);
             uint32_t sec1900 = ((uint32_t)pkt[IDX_40] << 24) | ((uint32_t)pkt[IDX_40 + 1] << 16) |
@@ -86,7 +127,9 @@ void syncInternetNtp() {
             if (sec1900 > 2208988800UL) {
               state.netEpoch = sec1900 - 2208988800UL;
               state.lastNetSyncMs = millis();
+              state.lastNtpOkMs = millis();
               state.netTimeSynced = true;
+              saveEpochToNvs(state.netEpoch);
               return;
             }
           }
@@ -131,6 +174,7 @@ void initNtpService() {
 }
 
 void updateNtpAndClock() {
+  restoreEpochFromNvs();
   handleLocalNtpServer();
 
   static unsigned long lastNtpSyncMs = 0;
@@ -139,6 +183,9 @@ void updateNtpAndClock() {
     lastNtpSyncMs = millis();
     syncInternetNtp();
   }
+  time_t curUtc = (getCurrentGpsEpoch() > 0) ? getCurrentGpsEpoch() : ((getCurrentNetEpoch() > 0) ? getCurrentNetEpoch() : getCurrentLoraEpoch());
+  if (curUtc > 1700000000L) saveEpochToNvs(curUtc);
+
   unsigned long elapsedNtp = millis() - lastNtpSyncMs;
   state.ntpCountdownSec = (elapsedNtp < ntpPeriodMs) ? ((ntpPeriodMs - elapsedNtp) / 1000UL) : 0;
 
@@ -153,6 +200,29 @@ void updateNtpAndClock() {
       state.voiceListening = false;
       state.facePhraseRuntime = "";
     }
+    bool cur24Conn = (cfg.radio24Mode == 1) ? state.bleClientConnected : ((WiFi.getMode() & WIFI_AP) && WiFi.status() != WL_CONNECTED ? true : (WiFi.status() == WL_CONNECTED));
+    if (cur24Conn && !state.prevNet24Connected) state.net24ConnStartMs = millis();
+    else if (!cur24Conn) state.net24ConnStartMs = 0;
+    state.prevNet24Connected = cur24Conn;
+    bool curExtPwr = (state.usbPresent || state.batCharging || state.solarPct > 10);
+    if (curExtPwr) {
+      if (!state.prevExtPwrPresent || state.batChgStartMs == 0) { state.batChgStartMs = millis(); state.batFullReachedMs = 0; }
+      if (state.batPct >= 100 && state.batFullReachedMs == 0) state.batFullReachedMs = millis();
+      else if (state.batPct >= 0 && state.batPct < 98) state.batFullReachedMs = 0;
+      state.batDischStartMs = 0; state.batDischStartPct = -1;
+    } else {
+      if (state.prevExtPwrPresent || state.batDischStartMs == 0) { state.batDischStartMs = millis(); state.batDischStartPct = state.batPct; }
+      state.batChgStartMs = 0; state.batFullReachedMs = 0;
+    }
+    state.prevExtPwrPresent = curExtPwr;
+    uint32_t curPktSum = state.loraRxCount + state.loraTxCount;
+    static uint32_t winPkts[60] = {0}; static uint8_t winIdx = 0;
+    uint32_t dPkt = (curPktSum >= state.prevLoraPktSum) ? (curPktSum - state.prevLoraPktSum) : 0;
+    state.prevLoraPktSum = curPktSum; winPkts[winIdx] = dPkt; winIdx = (winIdx + 1) % 60;
+    uint32_t sum60 = 0; for (int k = 0; k < 60; k++) sum60 += winPkts[k];
+    float toaMs = 250.0f * (float)(1 << constrain((int)cfg.loraSf - 9, 0, 4)) * (250.0f / max(62.5f, cfg.loraBw));
+    state.loraAirUtilPct = (uint8_t)constrain((int)((sum60 * toaMs) / 600.0f), 0, 100);
+
         if (state.timerRunning) {
       if (state.timerEndMs == 0 && state.timerRemainingSec > 0) state.timerEndMs = millis() + (unsigned long)state.timerRemainingSec * 1000UL;
       long remMs = (long)(state.timerEndMs - millis());

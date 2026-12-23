@@ -12,7 +12,7 @@
 extern SemaphoreHandle_t i2cMutex;
 enum SlideType {
   SLIDE_FACE = 0, SLIDE_STATUS, SLIDE_CLOCK, SLIDE_ANALOG_CLOCK, SLIDE_MATRIX_STATUS,
-  SLIDE_ALARM, SLIDE_TIMER, SLIDE_NTP, SLIDE_HOME, SLIDE_NET, SLIDE_LORA,
+  SLIDE_ALARM, SLIDE_TIMER, SLIDE_NTP, SLIDE_WIFI, SLIDE_BATTERY, SLIDE_NODES_LIST, SLIDE_LORA_INFO, SLIDE_HOME, SLIDE_EXT_SENSOR, SLIDE_NET, SLIDE_LORA,
   SLIDE_MAP, SLIDE_RADAR, SLIDE_CHAT, SLIDE_CALENDAR, SLIDE_LAUNCHER,
   SLIDE_TRANS_DOWN, SLIDE_TRANS_UP, SLIDE_TRANS_CLOCK_IN, SLIDE_TRANS_CLOCK_OUT,
   SLIDE_TRANS_ACLOCK_IN, SLIDE_TRANS_ACLOCK_OUT,
@@ -46,7 +46,7 @@ static uint8_t eyeBlinkPhase = 0, eyeDoubleBlink = 0;
 static bool isSleepZzzMode = false;
 bool isTransSlide(SlideType t) { return (t >= SLIDE_TRANS_DOWN); }
 bool isAnimSlide(SlideType t) {
-  return (t == SLIDE_FACE || t == SLIDE_STATUS || t == SLIDE_CLOCK ||
+  return (t == SLIDE_FACE || t == SLIDE_STATUS || t == SLIDE_CLOCK || t == SLIDE_ANALOG_CLOCK ||
           t == SLIDE_ALARM || t == SLIDE_TIMER || t == SLIDE_CALENDAR || isTransSlide(t));
 }
 uint8_t getEffectiveBrightness(uint8_t baseBr) {
@@ -95,6 +95,23 @@ void rebuildCarousel() {
     carouselDeck.push_back({SLIDE_NTP, -1, 0});
     if (hasFace) carouselDeck.push_back({SLIDE_TRANS_MTX_OUT, -1, 0});
   }
+  if (cfg.wifiSlideEnabled && cfg.radio24Mode < 2) {
+    if (hasFace) carouselDeck.push_back({SLIDE_FACE, -1, 0});
+    carouselDeck.push_back({SLIDE_WIFI, -1, 0});
+  }
+  if (cfg.batSlideEnabled) {
+    if (hasFace) carouselDeck.push_back({SLIDE_FACE, -1, 0});
+    carouselDeck.push_back({SLIDE_BATTERY, -1, 0});
+  }
+  if (cfg.nodesListSlideEnabled && !state.loraNodes.empty()) {
+    if (hasFace) carouselDeck.push_back({SLIDE_FACE, -1, 0});
+    carouselDeck.push_back({SLIDE_NODES_LIST, -1, 0});
+  }
+  if (cfg.loraInfoSlideEnabled && cfg.loraEnabled) {
+    if (hasFace) carouselDeck.push_back({SLIDE_FACE, -1, 0});
+    carouselDeck.push_back({SLIDE_LORA_INFO, -1, 0});
+  }
+
   if (cfg.analogClockScreenEnabled) {
     if (hasFace) carouselDeck.push_back({SLIDE_FACE, -1, 0});
     carouselDeck.push_back({SLIDE_ANALOG_CLOCK, -1, 0});
@@ -103,9 +120,17 @@ void rebuildCarousel() {
   if (cfg.sensorBaroModel > 0 || cfg.sensorHumModel > 0 || cfg.sensorDs18Pin > 0 || cfg.sensorLightModel > 0 || cfg.sensorWindModel > 0 || cfg.sensorLiqModel > 0) {
     carouselDeck.push_back({SLIDE_HOME, -1, 0});
   }
-  carouselDeck.push_back({SLIDE_NET, -1, 0});
+  for (int i = 0; i < 4; i++) {
+    if (cfg.extSens[i].model > 0 && cfg.extSens[i].onScreen) carouselDeck.push_back({SLIDE_EXT_SENSOR, i, 0});
+  }
+  if (cfg.netWeatherSlideEnabled) {
+    ensureDefaultWeatherSrc();
+    for (size_t i = 0; i < state.weatherSrc.size(); i++) {
+      if (state.weatherSrc[i].onScreen) carouselDeck.push_back({SLIDE_NET, (int)i, 0});
+    }
+  }
   for (size_t i = 0; i < state.loraNodes.size(); i++) {
-    if (state.loraNodes.at(i).selectedForScreen) carouselDeck.push_back({SLIDE_LORA, (int)i, 0});
+    if (state.loraNodes.at(i).selectedForScreen && !state.loraNodes.at(i).isIgnored && !state.loraNodes.at(i).isImported) carouselDeck.push_back({SLIDE_LORA, (int)i, 0});
   }
   if (hasFace) carouselDeck.push_back({SLIDE_TRANS_MTX_OUT, -1, 1});
   if (cfg.matrixStatusScreenEnabled) {
@@ -167,7 +192,7 @@ void pickNextSystemMessage() {
       else { curSysMsgLine1 = "Сеть Wi-Fi"; curDiagNodeOk = (WiFi.status() == WL_CONNECTED); }
       curSysMsgIco16 = 1; state.diagLedTarget = 0;
     } else if (diagPick == 1) { curSysMsgLine1 = "Модуль GPS"; curDiagNodeOk = (!cfg.gpsEnabled) || state.gpsHasFix; curSysMsgIco16 = 3; state.diagLedTarget = 1; }
-    else if (diagPick == 2) { curSysMsgLine1 = "Время NTP"; curDiagNodeOk = (state.netTimeSynced || state.gpsEpoch > 0); curSysMsgIco16 = 5; state.diagLedTarget = 2; }
+    else if (diagPick == 2) { curSysMsgLine1 = "Время NTP"; curDiagNodeOk = state.netTimeSynced; curSysMsgIco16 = 5; state.diagLedTarget = 2; }
     else if (diagPick == 3) { curSysMsgLine1 = "Радио LoRa"; curDiagNodeOk = (!cfg.loraEnabled) || (state.loraDebug.indexOf("OK") >= 0); curSysMsgIco16 = 0; state.diagLedTarget = 3; }
     else if (diagPick == 4) { curSysMsgLine1 = "Брокер MQTT"; curDiagNodeOk = (!cfg.mqttEnabled) || state.mqttConnected; curSysMsgIco16 = 2; state.diagLedTarget = 4; }
     else if (diagPick == 5) { curSysMsgLine1 = "Телеметрия"; curDiagNodeOk = !isnan(state.homeTemp); curSysMsgIco16 = 10; state.diagLedTarget = 5; }
@@ -227,15 +252,28 @@ void updateRoboEyesPhysics() {
   eyeCurX += (eyeTgtX - eyeCurX) * ma; eyeCurY += (eyeTgtY - eyeCurY) * ma; eyeCurH += (eyeTgtH - eyeCurH) * ba;
 }
 void initDisplays() {
-  pinMode(36, OUTPUT); digitalWrite(36, LOW); delay(40); bool wire0Inited = false;
+  if (cfg.loraVextPin > 0 && cfg.loraVextPin < 49) { pinMode(cfg.loraVextPin, OUTPUT); digitalWrite(cfg.loraVextPin, LOW); delay(40); }
+  else { pinMode(36, OUTPUT); digitalWrite(36, LOW); delay(40); }
+  bool wire0Inited = false;
+  if (cfg.intOledSda == 0 && cfg.sensorSdaPin > 0) { cfg.intOledSda = cfg.sensorSdaPin; cfg.intOledScl = cfg.sensorSclPin; }
+  if (cfg.intOledRst == 0 && cfg.intOledSda == 17) cfg.intOledRst = 21;
   if (cfg.intOledSda > 0 && cfg.intOledScl > 0 && cfg.intOledSda != 255) {
     if (cfg.intOledRst > 0 && cfg.intOledRst != 255) { pinMode(cfg.intOledRst, OUTPUT); digitalWrite(cfg.intOledRst, LOW); delay(20); digitalWrite(cfg.intOledRst, HIGH); delay(20); }
-    intOled = new U8G2_SSD1306_128X64_NONAME_F_HW_I2C(U8G2_R0, cfg.intOledRst, cfg.intOledScl, cfg.intOledSda);
-    intOled->setBusClock(400000); intOled->begin(); intOled->enableUTF8Print();
-    if (cfg.internalOledEnabled) { intOled->setPowerSave(0); intOled->setContrast(getEffectiveBrightness(cfg.internalOledBrightness)); }
-    else { intOled->clearBuffer(); intOled->sendBuffer(); intOled->setPowerSave(1); }
+    Wire.begin(cfg.intOledSda, cfg.intOledScl); Wire.setTimeOut(50);
+    Wire.beginTransmission(0x3C); bool has3C = (Wire.endTransmission() == 0);
+    Wire.beginTransmission(0x3D); bool has3D = (Wire.endTransmission() == 0);
     wire0Inited = true;
+    if (has3C || has3D) {
+      intOled = new U8G2_SSD1306_128X64_NONAME_F_HW_I2C(U8G2_R0, cfg.intOledRst, cfg.intOledScl, cfg.intOledSda);
+      if (has3D && !has3C) intOled->setI2CAddress(0x3D * 2);
+      intOled->setBusClock(400000); intOled->begin(); intOled->enableUTF8Print();
+      if (cfg.internalOledEnabled) { intOled->setPowerSave(0); intOled->setContrast(getEffectiveBrightness(cfg.internalOledBrightness)); }
+      else { intOled->clearBuffer(); intOled->sendBuffer(); intOled->setPowerSave(1); }
+    } else {
+      addSysLog("DISP", "Встроенный OLED не найден на I2C (0x3C/0x3D) — пропущен без ребута");
+    }
   }
+
   if (cfg.extDispBus == 1) {
     if (!wire0Inited) { Wire.begin(cfg.extDispSdaMosi, cfg.extDispSclSclk); Wire.setClock(400000); }
     extU8g2 = (cfg.extDispChip == 1) ? (U8G2*)new U8G2_SH1106_128X64_NONAME_F_HW_I2C(U8G2_R0, cfg.extDispRst) : (U8G2*)new U8G2_SSD1306_128X64_NONAME_F_HW_I2C(U8G2_R0, cfg.extDispRst);
@@ -253,8 +291,10 @@ void initDisplays() {
       Adafruit_ST7789* t89 = new Adafruit_ST7789(&extSpi, cfg.extDispCs, cfg.extDispDc, cfg.extDispRst); t89->init(cfg.extDispW, cfg.extDispH); t89->setRotation(1); extTft = t89;
     }
   } else if (cfg.extDispBus == 3) Serial2.begin(115200, SERIAL_8N1, cfg.extDispSclSclk, cfg.extDispSdaMosi);
-  rebuildCarousel(); currentSlideDurationMs = (cfg.carouselSec == 0) ? 5000 : (unsigned long)cfg.carouselSec * 1000UL;
+  ensureDefaultWeatherSrc();
+  rebuildCarousel();
 }
+
 void drawRoboEyesU8g2(U8G2* d) {
   if (state.voiceListening) {
     d->drawRFrame(24, 14, 30, 30, 5); d->drawRBox(34, 24, 10, 10, 2); d->drawHLine(58, 42, 12);
@@ -311,10 +351,13 @@ void drawRightStatusBar(U8G2* d) {
     d->drawBox(x + 4, 14, 6, 4); d->drawVLine(x + 5, 12, 2); d->drawVLine(x + 8, 12, 2); d->drawVLine(x + 7, 18, 2); applyIconState(d, x, 11, 14, 10, state.usbPresent ? 0 : 1);
     d->drawFrame(x + 2, 23, 10, 6); d->drawVLine(x + 5, 23, 6); d->drawVLine(x + 8, 23, 6); d->drawHLine(x + 2, 26, 10); applyIconState(d, x, 21, 14, 10, (state.solarPct > 5) ? 0 : 1);
     d->drawFrame(x + 2, 34, 9, 6); d->drawBox(x + 11, 36, 2, 2);
-    if (state.batCharging) {
-      d->drawLine(x + 7, 34, x + 5, 37); d->drawLine(x + 5, 37, x + 8, 37); d->drawLine(x + 8, 37, x + 6, 39);
+    if (state.batCharging && state.batPct < 99) {
+      if ((millis() / 500UL) % 2 == 0) {
+        d->drawLine(x + 7, 34, x + 5, 37); d->drawLine(x + 5, 37, x + 8, 37); d->drawLine(x + 8, 37, x + 6, 39);
+      }
     } else if (state.batPct >= 0) {
-      int fw = (state.batPct * 7) / 100; if (fw > 0) d->drawBox(x + 3, 35, fw, 4);
+      int fw = (state.batPct >= 99) ? 7 : min(7, (state.batPct * 7 + 50) / 100);
+      if (fw > 0) d->drawBox(x + 3, 35, fw, 4);
     }
     applyIconState(d, x, 32, 14, 10, (state.batPct >= 0) ? 0 : 1);
     bool wfOk = (cfg.radio24Mode == 1) || (WiFi.status() == WL_CONNECTED);
@@ -333,9 +376,10 @@ void drawRightStatusBar(U8G2* d) {
     d->drawLine(x + 4, 14, x + 4, 17); d->drawLine(x + 2, 13, x + 2, 18);
     d->drawLine(x + 10, 14, x + 10, 17); d->drawLine(x + 12, 13, x + 12, 18);
     applyIconState(d, x, 11, 14, 10, (cfg.loraEnabled && state.loraDebug.indexOf("OK") >= 0) ? 0 : 1);
-    d->drawCircle(x + 7, 25, 4, U8G2_DRAW_LOWER_LEFT | U8G2_DRAW_LOWER_RIGHT);
-    d->drawLine(x + 3, 25, x + 10, 28);
-    d->drawLine(x + 7, 26, x + 10, 23); d->drawBox(x + 10, 22, 2, 2);
+    d->drawCircle(x + 8, 23, 6, U8G2_DRAW_LOWER_LEFT);
+    d->drawHLine(x + 7, 29, 6); d->drawPixel(x + 6, 28); d->drawPixel(x + 11, 28);
+    d->drawLine(x + 2, 23, x + 10, 27);
+    d->drawLine(x + 8, 26, x + 11, 23);
     applyIconState(d, x, 21, 14, 10, state.gpsHasFix ? 0 : 1);
     d->drawVLine(x + 1, 36, 5); d->drawVLine(x + 5, 36, 5); d->drawLine(x + 1, 36, x + 3, 38); d->drawLine(x + 5, 36, x + 3, 38);
     d->drawCircle(x + 7, 37, 4, U8G2_DRAW_UPPER_RIGHT); d->drawCircle(x + 7, 37, 6, U8G2_DRAW_UPPER_RIGHT);
@@ -374,24 +418,32 @@ void drawStaticContentU8g2(U8G2* d, SlideType tp, int nodeIdx) {
     };
     drawSrcRow(19, idxTop);
     d->drawHLine(0, 24, 108);
-    String pwr = "USB:" + String(state.usbPresent ? "ON" : "OFF") + " | АКБ:" + (state.batPct >= 0 ? (String(state.batVolts, 2) + "V") : "--");
-    pwr += " | Соляр:" + String(state.solarPct > 5 ? "ON" : "OFF") + " | ЭкстБат:" + (state.extBatVolts > 1.0f ? (String(state.extBatVolts, 2) + "V") : "-.--V");
+    String pwr = (state.batPct >= 0 ? (String(state.batVolts, 2) + "V | ") : "") + String("USB:") + (state.usbPresent ? "ON" : "OFF");
+    pwr += " | Solar:" + String(state.solarPct > 5 ? "ON" : "OFF") + " | ExtBat:" + (state.extBatVolts > 1.0f ? (String(state.extBatVolts, 2) + "V") : "-.--V") + " | ";
     int tw = d->getUTF8Width(pwr.c_str()); d->setClipWindow(0, 25, 108, 42);
-    int sh = (el > 400UL) ? (((el - 400UL) / 30UL) % (tw + 24)) : 0;
-    d->drawUTF8(2 - sh, 38, pwr.c_str()); d->drawUTF8(2 - sh + tw + 24, 38, pwr.c_str());
+    int sh = (el > 400UL) ? (((el - 400UL) / 30UL) % tw) : 0;
+    d->drawUTF8(2 - sh, 38, pwr.c_str()); d->drawUTF8(2 - sh + tw, 38, pwr.c_str());
     d->setMaxClipWindow(); d->drawHLine(0, 43, 108);
     drawSrcRow(58, idxBot);
-  } else if (tp == SLIDE_HOME || tp == SLIDE_NET || (tp == SLIDE_LORA && nodeIdx >= 0 && nodeIdx < (int)state.loraNodes.size())) {
-    const char* zRu[6] = { "", "(дом) ", "(улица) ", "(внутри) ", "(снаружи) ", "(внешний) " };
-    const char* zEn[6] = { "", "(home) ", "(street) ", "(inside) ", "(outside) ", "(ext) " };
+  } else if (tp == SLIDE_HOME || tp == SLIDE_EXT_SENSOR || tp == SLIDE_NET || (tp == SLIDE_LORA && nodeIdx >= 0 && nodeIdx < (int)state.loraNodes.size())) {
+    const char* zRu[6] = { "", "(дом) ", "(улица) ", "(внутри) ", "(снаружи) ", "(авто) " };
+    const char* zEn[6] = { "", "(home) ", "(street) ", "(inside) ", "(outside) ", "(car) " };
     auto getZ = [&](uint8_t z) -> String { return (z < 6) ? String(cfg.uiLang == 1 ? zEn[z] : zRu[z]) : ""; };
     String src = "";
     if (tp == SLIDE_HOME) {
       uint8_t hz = (cfg.weatherZone < 5) ? (cfg.weatherZone + 1) : 1;
       src = getZ(hz) + ((cfg.uiLang == 1) ? "Sensors" : "Датчики");
+    } else if (tp == SLIDE_EXT_SENSOR && nodeIdx >= 0 && nodeIdx < 4) {
+      String al = String(cfg.extSens[nodeIdx].alias); al.trim();
+      if (al.length() == 0) al = "I2C #" + String(nodeIdx + 1);
+      src = getZ(cfg.extSens[nodeIdx].zone) + al;
     } else if (tp == SLIDE_NET) {
-      src = getZ(5) + "open-meteo.com";
+      int wIdx = (nodeIdx >= 0 && nodeIdx < (int)state.weatherSrc.size()) ? nodeIdx : 0;
+      String cNm = (!state.weatherSrc.empty()) ? String(state.weatherSrc[wIdx].city) : String("Москва");
+      cNm.trim(); if (cNm.length() == 0) cNm = "Сеть";
+      src = cNm;
     }
+
  else {
       const LoraNodeData &n = state.loraNodes.at(nodeIdx);
       String nm = (n.aliasName.length() > 0) ? n.aliasName : n.shortName;
@@ -399,27 +451,51 @@ void drawStaticContentU8g2(U8G2* d, SlideType tp, int nodeIdx) {
     }
 
     d->setFont(u8g2_font_6x12_t_cyrillic);
-    d->setFont(u8g2_font_6x12_t_cyrillic);
-    bool showTimeHdr = (((millis() - lastSlideSwitchMs) / 4000UL) % 2 == 1);
-    String pHdr = showTimeHdr ? formatTimeHMBlink() : (cfg.uiLang == 1 ? "Weather" : "Погода");
-    d->drawUTF8(0, 11, pHdr.c_str());
-    int xPipe = d->getUTF8Width(pHdr.c_str()) + 2;
-    d->drawUTF8(xPipe, 11, "|");
-    d->drawUTF8(101, 11, ".");
-    int x0 = xPipe + 6, winW = 100 - x0, tw = d->getUTF8Width(src.c_str());
-    d->setClipWindow(x0, 0, 100, 13);
-    if (tw <= winW) d->drawUTF8(x0, 11, src.c_str());
-    else { int sh = ((millis() - lastSlideSwitchMs) / 45UL) % (tw + 18); d->drawUTF8(x0 - sh, 11, src.c_str()); d->drawUTF8(x0 - sh + tw + 18, 11, src.c_str()); }
-    d->setMaxClipWindow(); d->drawHLine(0, 14, 104);
+    String tm = "|" + formatTimeHMBlink();
+    int tmW = d->getUTF8Width(tm.c_str()), winW = 106 - tmW;
+    d->drawUTF8(108 - tmW, 11, tm.c_str());
+    String pref = (cfg.uiLang == 1) ? "Weather: " : "Погода: ";
+    String fullS = pref + src;
+    int fullW = d->getUTF8Width(fullS.c_str()), srcW = d->getUTF8Width(src.c_str());
+    d->setClipWindow(0, 0, winW, 13);
+    unsigned long elW = millis() - lastSlideSwitchMs;
+    int sh = (elW > 700UL) ? (int)((elW - 700UL) / 42UL) : 0;
+    if (sh < fullW + 14) {
+      d->drawUTF8(1 - sh, 11, fullS.c_str());
+      if (sh + winW > fullW + 14) d->drawUTF8(1 - sh + fullW + 14, 11, src.c_str());
+    } else {
+      int sh2 = (sh - (fullW + 14)) % (srcW + 14);
+      d->drawUTF8(1 - sh2, 11, src.c_str());
+      d->drawUTF8(1 - sh2 + srcW + 14, 11, src.c_str());
+    }
+    d->setMaxClipWindow(); d->drawHLine(0, 14, 108);
     if (tp == SLIDE_HOME) {
       d->setFont(u8g2_font_10x20_tf); d->drawUTF8(0, 38, fmtTemp(state.homeTemp).c_str());
       d->drawTriangle(94, 22, 87, 28, 101, 28); d->drawFrame(89, 28, 11, 8); d->drawBox(93, 31, 3, 5);
       d->setFont(u8g2_font_6x12_t_cyrillic); d->drawUTF8(0, 58, ("H:" + (isnan(state.homeHum) ? "--" : String(state.homeHum, 0) + "%") + " " + fmtPress(state.homePress)).c_str());
+    } else if (tp == SLIDE_EXT_SENSOR && nodeIdx >= 0 && nodeIdx < 4) {
+      d->setFont(u8g2_font_10x20_tf); d->drawUTF8(0, 38, fmtTemp(state.extTemp[nodeIdx]).c_str());
+      String ageS = "!НЕТ";
+      if (state.extLastMs[nodeIdx] > 0) { unsigned long m = (millis() - state.extLastMs[nodeIdx]) / 60000UL; ageS = (m == 0) ? "<1м" : (String(m) + "м"); }
+      d->setFont(u8g2_font_6x12_t_cyrillic);
+      d->drawUTF8(106 - d->getUTF8Width(ageS.c_str()), 36, ageS.c_str());
+      String bot = "H:" + (isnan(state.extHum[nodeIdx]) ? "--" : String(state.extHum[nodeIdx], 0) + "%");
+      if (!isnan(state.extPress[nodeIdx])) bot += " " + fmtPress(state.extPress[nodeIdx]);
+      d->drawUTF8(0, 58, bot.c_str());
     } else if (tp == SLIDE_NET) {
-      d->setFont(u8g2_font_10x20_tf); d->drawUTF8(0, 38, fmtTemp(state.netTemp).c_str()); drawWeatherIconU8g2(d, 86, 20, state.netWeatherCode);
-      d->setFont(u8g2_font_6x12_t_cyrillic); d->drawUTF8(0, 58, ("H:" + (isnan(state.netHum) ? "--" : String(state.netHum, 0) + "%") + " " + fmtPress(state.netPress)).c_str());
-      drawWindWidgetU8g2(d, state.netWindSpeed, state.netWindDir);
-    } else {
+      int wIdx = (nodeIdx >= 0 && nodeIdx < (int)state.weatherSrc.size()) ? nodeIdx : 0;
+      float wT = (!state.weatherSrc.empty()) ? state.weatherSrc[wIdx].temp : state.netTemp;
+      float wH = (!state.weatherSrc.empty()) ? state.weatherSrc[wIdx].hum : state.netHum;
+      float wP = (!state.weatherSrc.empty()) ? state.weatherSrc[wIdx].press : state.netPress;
+      int wC = (!state.weatherSrc.empty()) ? state.weatherSrc[wIdx].wCode : state.netWeatherCode;
+      float wS = (!state.weatherSrc.empty()) ? state.weatherSrc[wIdx].windSpd : state.netWindSpeed;
+      int wD = (!state.weatherSrc.empty()) ? state.weatherSrc[wIdx].windDir : state.netWindDir;
+      d->setFont(u8g2_font_10x20_tf); d->drawUTF8(0, 38, fmtTemp(wT).c_str()); drawWeatherIconU8g2(d, 86, 20, wC);
+      d->setFont(u8g2_font_6x12_t_cyrillic); d->drawUTF8(0, 58, ("H:" + (isnan(wH) ? "--" : String(wH, 0) + "%") + " " + fmtPress(wP)).c_str());
+      drawWindWidgetU8g2(d, wS, wD);
+    }
+ else {
+
       const LoraNodeData &n = state.loraNodes.at(nodeIdx);
       d->setFont(u8g2_font_10x20_tf); d->drawUTF8(0, 38, fmtTemp(n.temp).c_str());
       String ageStr = "!НЕТ";
@@ -438,7 +514,8 @@ void drawStaticContentU8g2(U8G2* d, SlideType tp, int nodeIdx) {
       }
       String bot = "H:" + (isnan(n.hum) ? "--" : String(n.hum, 0) + "%");
       if (!isnan(n.press)) bot += " " + fmtPress(n.press);
-      if (n.batPct >= 0) bot += " АКБ:" + String(n.batPct) + "%";
+      if (n.batPct > 100) bot += " АКБ:Сеть";
+      else if (n.batPct >= 0) bot += " АКБ:" + String(n.batPct) + "%";
       if (!isnan(n.liquid)) bot += " Ур:" + String((int)n.liquid) + "%";
       if (rightUsed) bot += " Актуал:" + ageStr;
       d->setFont(u8g2_font_6x12_t_cyrillic);
@@ -448,7 +525,201 @@ void drawStaticContentU8g2(U8G2* d, SlideType tp, int nodeIdx) {
       else { int sh = ((millis() - lastSlideSwitchMs) / 45UL) % (tw + 16); d->drawUTF8(0 - sh, 58, bot.c_str()); d->drawUTF8(0 - sh + tw + 16, 58, bot.c_str()); }
       d->setMaxClipWindow();
     }
-  } else if (tp == SLIDE_CHAT) {
+  } else if (tp == SLIDE_WIFI) {
+    auto fmtDur = [](unsigned long sec) -> String {
+      char b[16];
+      if (sec < 3600UL) snprintf(b, sizeof(b), "%02lu:%02luс", sec / 60UL, sec % 60UL);
+      else snprintf(b, sizeof(b), "%02lu:%02luч", sec / 3600UL, (sec % 3600UL) / 60UL);
+      return String(b);
+    };
+    auto drawScrollRow3 = [&](const String &txt, bool doScroll) {
+      d->setClipWindow(0, 46, 108, 63);
+      int tw = d->getUTF8Width(txt.c_str());
+      if (!doScroll || tw <= 108) d->drawUTF8(0, 58, txt.c_str());
+      else {
+        int sh = ((millis() - lastSlideSwitchMs) / 40UL) % (tw + 18);
+        d->drawUTF8(0 - sh, 58, txt.c_str());
+        d->drawUTF8(0 - sh + tw + 18, 58, txt.c_str());
+      }
+      d->setMaxClipWindow();
+    };
+    d->setFont(u8g2_font_6x12_t_cyrillic);
+    String tm = formatTimeHMBlink();
+    d->drawUTF8(108 - d->getUTF8Width(tm.c_str()), 11, tm.c_str());
+    unsigned long cSec = (state.net24ConnStartMs > 0) ? ((millis() - state.net24ConnStartMs) / 1000UL) : 0;
+    if (cfg.radio24Mode == 1) {
+      bool advOn = (state.bleAdvUntilMs > millis());
+      d->drawUTF8(0, 11, state.bleClientConnected ? "BLE: ПОДКЛ." : (advOn ? "BLE: ПОИСК" : "BLE: СКРЫТ"));
+      d->drawHLine(0, 13, 108);
+      String myBle = "Mesh_" + String(cfg.nodeShortName);
+      d->drawUTF8(0, 26, myBle.c_str());
+      String rssiL = (state.bleClientConnected && state.bleRssi != 0) ? ("RSSI:" + String(state.bleRssi)) : "RSSI:--";
+      String durR = state.bleClientConnected ? fmtDur(cSec) : "00:00с";
+      d->drawUTF8(0, 42, rssiL.c_str());
+      d->drawUTF8(108 - d->getUTF8Width(durR.c_str()), 42, durR.c_str());
+      uint64_t m = ESP.getEfuseMac();
+      char macB[24]; snprintf(macB, sizeof(macB), "%02X:%02X:%02X:%02X:%02X:%02X", (uint8_t)m, (uint8_t)(m>>8), (uint8_t)(m>>16), (uint8_t)(m>>24), (uint8_t)(m>>32), (uint8_t)(m>>40));
+      if (!state.bleClientConnected) drawScrollRow3("MAC:" + String(macB), true);
+      else {
+        String pNm = state.blePeerName.length() > 0 ? state.blePeerName : "Пульт";
+        String pMc = state.blePeerMac.length() > 0 ? state.blePeerMac : "--";
+        drawScrollRow3("Клиентов:1 | Моё:" + myBle + " | Мой MAC:" + String(macB) + " | База:" + pNm + " | MAC базы:" + pMc, true);
+      }
+    } else {
+      bool isAp = (WiFi.getMode() & WIFI_AP) && (WiFi.status() != WL_CONNECTED);
+      bool isSt = (WiFi.status() == WL_CONNECTED);
+      int apCli = isAp ? WiFi.softAPgetStationNum() : 0;
+      d->drawUTF8(0, 11, isAp ? "WI-FI: AP" : (isSt ? "WI-FI: ПОДКЛ." : "WI-FI: ПОИСК"));
+      d->drawHLine(0, 13, 108);
+      String ipS = isAp ? WiFi.softAPIP().toString() : state.ipAddress;
+      d->drawUTF8(0, 26, ("IP:" + ipS).c_str());
+      String rssiL = isSt ? ("RSSI:" + String(WiFi.RSSI())) : "RSSI:--";
+      String durR = (isSt || (isAp && apCli > 0)) ? fmtDur(cSec) : "00:00с";
+      d->drawUTF8(0, 42, rssiL.c_str());
+      d->drawUTF8(108 - d->getUTF8Width(durR.c_str()), 42, durR.c_str());
+      String myMac = WiFi.macAddress();
+      if (isSt) {
+        drawScrollRow3("STA:" + WiFi.SSID() + " | GW:" + WiFi.gatewayIP().toString() + " | BSSID:" + WiFi.BSSIDstr() + " | Мой MAC:" + myMac, true);
+      } else if (isAp && apCli > 0) {
+        drawScrollRow3("Клиентов:" + String(apCli) + " | AP:" + String(cfg.apSsid) + " | GW:" + WiFi.softAPIP().toString() + " | Мой MAC:" + myMac, true);
+      } else {
+        drawScrollRow3("MAC:" + myMac, true);
+      }
+    }
+
+  } else if (tp == SLIDE_BATTERY) {
+    auto fmtDur = [](unsigned long sec) -> String {
+      char b[16];
+      if (sec < 3600UL) snprintf(b, sizeof(b), "%02lu:%02luс", sec / 60UL, sec % 60UL);
+      else snprintf(b, sizeof(b), "%02lu:%02luч", sec / 3600UL, (sec % 3600UL) / 60UL);
+      return String(b);
+    };
+    bool extPwr = (state.usbPresent || state.batCharging || state.solarPct > 10);
+    bool solOn = (state.solarPct > 10 && !state.usbPresent);
+    d->setFont(u8g2_font_6x12_t_cyrillic);
+    String stB = extPwr ? (solOn ? "СОЛНЦЕ ⚡" : (state.batPct >= 100 ? "СЕТЬ 100%" : "ЗАРЯДКА")) : "ОТ АКБ";
+    d->drawUTF8(0, 11, stB.c_str());
+    String tm = formatTimeHMBlink();
+    d->drawUTF8(108 - d->getUTF8Width(tm.c_str()), 11, tm.c_str());
+    d->drawHLine(0, 14, 108);
+    if (extPwr) {
+      if (solOn) { // Батарейка с молнией (Solar)
+        d->drawFrame(2, 20, 20, 11); d->drawBox(22, 23, 2, 5);
+        d->drawLine(13, 21, 9, 25); d->drawHLine(9, 25, 6); d->drawLine(14, 25, 10, 29);
+      } else { // Вилка 220V/USB
+        d->drawVLine(6, 19, 4); d->drawVLine(12, 19, 4); d->drawBox(4, 23, 11, 6); d->drawVLine(9, 29, 4);
+      }
+    } else { // Батарея на 7 полосок
+      d->drawFrame(2, 20, 24, 11); d->drawBox(26, 23, 2, 5);
+      int bars = (state.batPct >= 0) ? constrain((state.batPct * 7 + 50) / 100, 0, 7) : 0;
+      for (int b = 0; b < bars; b++) d->drawBox(4 + b * 3, 22, 2, 7);
+    }
+    d->setFont(u8g2_font_7x14B_tr);
+    String bMain = (state.batPct >= 0) ? (String(state.batPct) + "% " + String(state.batVolts, 2) + "V") : "NO BAT";
+    d->drawStr(31, 30, bMain.c_str());
+    d->setFont(u8g2_font_5x7_t_cyrillic);
+    bool alt3s = (((millis() - lastSlideSwitchMs) / 3000UL) % 2 == 1);
+    String tLine = "";
+    if (extPwr) {
+      unsigned long totSec = (state.batChgStartMs > 0) ? ((millis() - state.batChgStartMs) / 1000UL) : 0;
+      if (state.batPct >= 100 && state.batFullReachedMs > 0 && !alt3s) {
+        unsigned long fullSec = (state.batFullReachedMs >= state.batChgStartMs) ? ((state.batFullReachedMs - state.batChgStartMs) / 1000UL) : totSec;
+        tLine = "Заряжен за: " + fmtDur(fullSec);
+      } else {
+        tLine = "На питании: " + fmtDur(totSec);
+      }
+    } else {
+      unsigned long disSec = (state.batDischStartMs > 0) ? ((millis() - state.batDischStartMs) / 1000UL) : 0;
+      bool lowBat = (state.batPct >= 0 && state.batPct <= 15);
+      if (lowBat && alt3s) {
+        unsigned long remSec = 0;
+        if (state.batDischStartPct > state.batPct && disSec > 30) {
+          remSec = (unsigned long)state.batPct * disSec / (unsigned long)(state.batDischStartPct - state.batPct);
+        } else if (state.batPct > 0) remSec = (unsigned long)state.batPct * 300UL;
+        tLine = "Осталось: ~" + String(remSec) + "с (" + fmtDur(remSec) + ")";
+      } else {
+        tLine = "От АКБ: " + fmtDur(disSec);
+      }
+    }
+    d->drawUTF8(0, 46, tLine.c_str());
+    String extS = "Sol:" + (state.solarPct >= 0 ? String(state.solarPct) + "%" : "--") + " Ext:" + (state.extBatVolts > 1.0f ? String(state.extBatVolts, 1) + "V" : "--");
+    d->drawStr(0, 58, extS.c_str());
+  } else if (tp == SLIDE_NODES_LIST) {
+    d->setFont(u8g2_font_6x12_t_cyrillic);
+    d->drawUTF8(0, 11, cfg.uiLang == 1 ? "NODES" : "НОДЫ");
+    String tm = formatTimeHMBlink();
+    d->drawUTF8(108 - d->getUTF8Width(tm.c_str()), 11, tm.c_str());
+    d->drawHLine(0, 13, 108); d->drawVLine(54, 14, 50);
+    std::vector<int> idx;
+    for (int i = 0; i < (int)state.loraNodes.size(); i++) if (!state.loraNodes[i].isIgnored) idx.push_back(i);
+    std::sort(idx.begin(), idx.end(), [&](int a, int b) {
+      unsigned long aa = state.loraNodes[a].lastSeen > 0 ? (millis() - state.loraNodes[a].lastSeen) / 1000UL : 9999999UL;
+      unsigned long bb = state.loraNodes[b].lastSeen > 0 ? (millis() - state.loraNodes[b].lastSeen) / 1000UL : 9999999UL;
+      if (aa != bb) return aa < bb;
+      return state.loraNodes[a].lastSeenEpoch > state.loraNodes[b].lastSeenEpoch;
+    });
+    bool showBars = ((millis() - lastSlideSwitchMs) >= (currentSlideDurationMs / 2UL));
+    for (int k = 0; k < 8 && k < (int)idx.size(); k++) {
+      const auto &nd = state.loraNodes[idx[k]];
+      int cx = (k < 4) ? 0 : 56, cy = 25 + (k % 4) * 12;
+      String nm = nd.shortName.length() > 0 ? nd.shortName : nd.id.substring(nd.id.length() > 4 ? nd.id.length() - 4 : 0);
+      d->drawUTF8(cx, cy, nm.substring(0, 4).c_str());
+      unsigned long ago = nd.lastSeen > 0 ? (millis() - nd.lastSeen) / 1000UL : (nd.lastSeenEpoch > 1700000000UL && time(nullptr) >= (time_t)nd.lastSeenEpoch ? (unsigned long)(time(nullptr) - nd.lastSeenEpoch) : 999999UL);
+      bool online = (nd.lastSeen > 0 && ago <= 10800UL);
+      if (showBars && online) {
+        if (nd.rssi != 0 || nd.snr != 0.0f) {
+          int bars = (nd.snr >= 5.0f && nd.rssi > -95) ? 4 : (nd.snr >= 0.0f ? 3 : (nd.snr >= -7.0f ? 2 : 1));
+          for (int b = 0; b < 4; b++) { int bh = 3 + b * 2; if (b < bars) d->drawBox(cx + 36 + b * 4, cy - bh, 3, bh); else d->drawFrame(cx + 36 + b * 4, cy - bh, 3, bh); }
+        } else if (nd.via == "BLE") {
+          int bx = cx + 45, by = cy - 8;
+          d->drawVLine(bx, by, 8); d->drawLine(bx, by, bx + 3, by + 2); d->drawLine(bx + 3, by + 2, bx - 2, by + 6);
+          d->drawLine(bx, by + 7, bx + 3, by + 5); d->drawLine(bx + 3, by + 5, bx - 2, by + 2);
+        } else if (nd.via == "IP") {
+          int wx = cx + 43, wy = cy - 1;
+          d->drawPixel(wx, wy); d->drawCircle(wx, wy, 4, U8G2_DRAW_UPPER_RIGHT); d->drawCircle(wx, wy, 7, U8G2_DRAW_UPPER_RIGHT);
+        } else {
+          int gx = cx + 46, gy = cy - 5;
+          d->drawCircle(gx, gy, 4); d->drawHLine(gx - 4, gy, 9); d->drawVLine(gx, gy - 4, 9);
+        }
+      } else {
+        String ag = (ago < 60) ? "<1м" : (ago < 3600 ? (String(ago / 60) + "м") : (ago < 86400 ? (String(ago / 3600) + "ч") : (String(ago / 86400) + "д")));
+        d->drawUTF8(cx + 52 - d->getUTF8Width(ag.c_str()), cy, ag.c_str());
+      }
+    }
+  } else if (tp == SLIDE_LORA_INFO) {
+    d->setFont(u8g2_font_5x7_t_cyrillic);
+    d->drawStr(0, 8, "LoRa");
+    String tm = formatTimeHMBlink();
+    d->drawUTF8(108 - d->getUTF8Width(tm.c_str()), 8, tm.c_str());
+    d->drawHLine(0, 10, 108);
+    int onC = 0, totC = (int)state.loraNodes.size();
+    for (const auto &nd : state.loraNodes) if (nd.lastSeen > 0 && (millis() - nd.lastSeen) <= 10800000UL) onC++;
+    String cntS = "@" + String(onC) + "/" + String(totC);
+    d->drawStr(0, 19, cntS.c_str());
+    int xStart = d->getStrWidth(cntS.c_str()) + 2;
+    const char* rNames[] = {"CLIENT","CL_MUTE","ROUTER","RTR_LATE","REPEATER","TRACKER","SENSOR","TAK","CL_HID","LOST","TAK_TRK","RTR_CL"};
+    String rl = (cfg.loraRole <= 11) ? rNames[cfg.loraRole] : "CLIENT";
+    int rx = xStart + max(0, (108 - xStart - (int)d->getStrWidth(rl.c_str())) / 2);
+    d->drawStr(rx, 19, rl.c_str());
+    String nm = String(cfg.nodeLongName) + " (" + String(cfg.nodeShortName) + ")";
+    int nw = d->getUTF8Width(nm.c_str());
+    int nx = (nw <= 108) ? (108 - nw) / 2 : -(int)((millis() / 60) % (nw + 20));
+    d->drawUTF8(nx, 29, nm.c_str());
+    String tpS = String(cfg.mqttTopic); tpS.replace("/#", ""); if (tpS.endsWith("/")) tpS.remove(tpS.length() - 1);
+    tpS += "/" + String(cfg.loraChanName);
+    int tw = d->getUTF8Width(tpS.c_str());
+    int tx = (tw <= 108) ? (108 - tw) / 2 : -(int)((millis() / 60) % (tw + 20));
+    d->drawUTF8(tx, 39, tpS.c_str());
+    char frB[32]; snprintf(frB, sizeof(frB), "%.3f (S%u/H%u)", cfg.loraFreq + cfg.loraFreqOffset, cfg.loraChanNum, cfg.loraHopLimit);
+    d->drawStr(max(0, (108 - (int)d->getStrWidth(frB)) / 2), 49, frB);
+    String pctS = String(state.loraAirUtilPct) + "%";
+    int pw = d->getStrWidth(pctS.c_str()), barW = 104 - pw;
+    d->drawFrame(0, 54, barW, 8);
+    int fillW = constrain((barW - 2) * state.loraAirUtilPct / 100, 0, barW - 2);
+    if (fillW > 0) d->drawBox(1, 55, fillW, 6);
+    d->drawStr(barW + 3, 61, pctS.c_str());
+  }
+ else if (tp == SLIDE_CHAT) {
     d->setFont(u8g2_font_6x12_t_cyrillic); d->drawUTF8(0, 11, "ЧАТ");
     bool showHint = state.unreadMeshMsg && (((millis() - lastSlideSwitchMs) / 3500UL) % 2 == 1);
     String rTag = showHint ? "2xPRG=проч" : formatTimeHMBlink();
@@ -680,9 +951,19 @@ void drawLauncherU8g2(U8G2* d) {
     "Реле 1:" + String(state.relay1State ? "ВКЛ" : "ОТКЛ")
   };
   const char* tags[9] = { "2.4G", "TMR", "ALM", "CLK", "BRT", "INV", "A/P", "AI", "REL" };
+  d->setFont(u8g2_font_6x12_t_cyrillic);
+  String tm = "|" + formatTimeHMBlink();
+  int tmW = d->getUTF8Width(tm.c_str()), winW = 126 - tmW;
+  d->drawUTF8(128 - tmW, 11, tm.c_str());
+  d->setClipWindow(0, 0, winW, 13);
+  int tw = d->getUTF8Width(titles[state.launcherIdx].c_str());
+  if (tw <= winW) d->drawUTF8(2, 11, titles[state.launcherIdx].c_str());
+  else { int sh = ((millis() - state.launcherLastActMs) / 45UL) % (tw + 14); d->drawUTF8(2 - sh, 11, titles[state.launcherIdx].c_str()); d->drawUTF8(2 - sh + tw + 14, 11, titles[state.launcherIdx].c_str()); }
+  d->setMaxClipWindow();
+  d->drawHLine(0, 13, 128);
   for (uint8_t i = 0; i < 9; i++) {
     int col = i % 3, row = i / 3;
-    int x = 1 + col * 42, y = 1 + row * 16;
+    int x = 1 + col * 42, y = 16 + row * 16;
     if (i == state.launcherIdx) {
       d->drawRBox(x, y, 40, 14, 2); d->setDrawColor(0);
     } else {
@@ -692,16 +973,6 @@ void drawLauncherU8g2(U8G2* d) {
     d->drawStr(x + (40 - d->getStrWidth(tags[i])) / 2, y + 10, tags[i]);
     d->setDrawColor(1);
   }
-  d->drawHLine(0, 50, 128);
-  d->setFont(u8g2_font_6x12_t_cyrillic);
-  String tm = "|" + formatTimeHMBlink();
-  int tmW = d->getUTF8Width(tm.c_str()), winW = 126 - tmW;
-  d->drawUTF8(128 - tmW, 62, tm.c_str());
-  d->setClipWindow(0, 51, winW, 64);
-  int tw = d->getUTF8Width(titles[state.launcherIdx].c_str());
-  if (tw <= winW) d->drawUTF8(2, 62, titles[state.launcherIdx].c_str());
-  else { int sh = ((millis() - state.launcherLastActMs) / 45UL) % (tw + 14); d->drawUTF8(2 - sh, 62, titles[state.launcherIdx].c_str()); d->drawUTF8(2 - sh + tw + 14, 62, titles[state.launcherIdx].c_str()); }
-  d->setMaxClipWindow();
 }
 
 void drawRotDiamond(U8G2* d, float cx, float cy, float rx, float ry, float ang) {
@@ -782,10 +1053,11 @@ void drawIcon16x16U8g2(U8G2* d, int x, int y, int id) {
   } else if (id == 2) { // MQTT (м>))
     d->drawVLine(x + 1, y + 9, 6); d->drawVLine(x + 5, y + 9, 6); d->drawLine(x + 1, y + 9, x + 3, y + 12); d->drawLine(x + 5, y + 9, x + 3, y + 12);
     d->drawCircle(x + 7, y + 9, 5, U8G2_DRAW_UPPER_RIGHT); d->drawCircle(x + 7, y + 9, 8, U8G2_DRAW_UPPER_RIGHT);
-  } else if (id == 3) { // GPS (Крупная тарелка v5)
-    d->drawCircle(x + 8, y + 7, 7, U8G2_DRAW_LOWER_LEFT | U8G2_DRAW_LOWER_RIGHT);
-    d->drawLine(x + 2, y + 7, x + 13, y + 12);
-    d->drawLine(x + 8, y + 9, x + 12, y + 5); d->drawDisc(x + 13, y + 4, 1);
+  } else if (id == 3) { // GPS (Наклонная тарелка без лишней дуги)
+    d->drawCircle(x + 9, y + 5, 8, U8G2_DRAW_LOWER_LEFT);
+    d->drawHLine(x + 8, y + 13, 6); d->drawPixel(x + 7, y + 12); d->drawPixel(x + 13, y + 12);
+    d->drawLine(x + 2, y + 5, x + 12, y + 11);
+    d->drawLine(x + 8, y + 8, x + 12, y + 4);
   } else if (id == 4) { // АКБ / Молния
     d->drawFrame(x + 2, y + 4, 11, 8); d->drawBox(x + 13, y + 6, 2, 4);
     d->drawLine(x + 8, y + 5, x + 5, y + 8); d->drawHLine(x + 5, y + 8, 5); d->drawLine(x + 9, y + 8, x + 6, y + 11);
@@ -823,28 +1095,28 @@ void drawMatrix3x4U8g2(U8G2* d) {
     (cfg.radio24Mode == 1 || WiFi.status() == WL_CONNECTED),
     state.mqttConnected, state.gpsHasFix,
     (state.batCharging || state.batPct >= 0),
-    (state.netTimeSynced || state.gpsEpoch > 0 || state.loraEpoch > 0),
+    state.netTimeSynced,
     (state.pcOnline && state.runtimeAiName.length() > 0),
     (cfg.i2sBclkPin > 0 && cfg.i2sBclkPin != 255),
     cfg.alarmEnabled, state.timerRunning,
     !isnan(state.homeTemp), (state.relay1State || state.relay2State)
   };
+  String stTxt = "СИСТЕМА: " + String(act[0] && act[1] ? "ОК" : "РАБОТА") + (state.batPct >= 0 ? (" АКБ " + String(state.batPct) + "%") : "");
+  String tm = "|" + formatTimeHMBlink();
+  d->setFont(u8g2_font_5x7_t_cyrillic); int tmW = d->getUTF8Width(tm.c_str()), winW = 126 - tmW;
+  d->drawUTF8(128 - tmW, 8, tm.c_str()); d->setClipWindow(0, 0, winW, 10);
+  int tw = d->getUTF8Width(stTxt.c_str());
+  if (tw <= winW) d->drawUTF8(1, 8, stTxt.c_str());
+  else { int sh = ((millis() - lastSlideSwitchMs) / 45UL) % (tw + 16); d->drawUTF8(1 - sh, 8, stTxt.c_str()); d->drawUTF8(1 - sh + tw + 16, 8, stTxt.c_str()); }
+  d->setMaxClipWindow();
+  d->drawHLine(0, 10, 128);
   for (int i = 0; i < 12; i++) {
-    int col = i % 4, row = i / 4, x = 14 + col * 28, y = 1 + row * 17;
+    int col = i % 4, row = i / 4, x = 14 + col * 28, y = 13 + row * 17;
     if (act[i]) { d->drawRBox(x, y, 16, 16, 2); d->setDrawColor(0); }
     else { d->drawRFrame(x, y, 16, 16, 2); }
     drawIcon16x16U8g2(d, x, y, i);
     d->setDrawColor(1);
   }
-  d->drawHLine(0, 52, 128);
-  String stTxt = "СИСТЕМА: " + String(act[0] && act[1] ? "ОК" : "РАБОТА") + (state.batPct >= 0 ? (" АКБ " + String(state.batPct) + "%") : "");
-  String tm = "|" + formatTimeHMBlink();
-  d->setFont(u8g2_font_5x7_t_cyrillic); int tmW = d->getUTF8Width(tm.c_str()), winW = 126 - tmW;
-  d->drawUTF8(128 - tmW, 63, tm.c_str()); d->setClipWindow(0, 53, winW, 64);
-  int tw = d->getUTF8Width(stTxt.c_str());
-  if (tw <= winW) d->drawUTF8(1, 63, stTxt.c_str());
-  else { int sh = ((millis() - lastSlideSwitchMs) / 45UL) % (tw + 16); d->drawUTF8(1 - sh, 63, stTxt.c_str()); d->drawUTF8(1 - sh + tw + 16, 63, stTxt.c_str()); }
-  d->setMaxClipWindow();
 }
 
 String fmtAnalogSlot(uint8_t fmt, const struct tm &ti) {
@@ -872,9 +1144,9 @@ void drawAnalogClockU8g2(U8G2* d) {
     int x2 = cx + (int)lroundf(sinf(a) * r), y2 = cy - (int)lroundf(cosf(a) * r);
     if (i % 3 != 0) d->drawLine(x1, y1, x2, y2);
   }
-  d->setFont(u8g2_font_4x6_tr);
-  d->drawStr(cx - 3, cy - r + 7, "12"); d->drawStr(cx - 2, cy + r - 2, "6");
-  d->drawStr(cx + r - 6, cy + 2, "3"); d->drawStr(cx - r + 3, cy + 2, "9");
+  d->setFont(u8g2_font_6x10_tf);
+  d->drawStr(cx - 5, cy - r + 9, "12"); d->drawStr(cx - 2, cy + r - 2, "6");
+  d->drawStr(cx + r - 7, cy + 3, "3"); d->drawStr(cx - r + 3, cy + 3, "9");
   time_t loc = getActiveLocalTime(); struct tm ti;
   if (loc > 0) gmtime_r(&loc, &ti); else { memset(&ti, 0, sizeof(ti)); ti.tm_hour = 10; ti.tm_min = 10; ti.tm_mday = 15; ti.tm_mon = 11; ti.tm_year = 126; ti.tm_wday = 2; }
   float ha = ((ti.tm_hour % 12) + ti.tm_min / 60.0f) * 0.523599f, ma = (ti.tm_min + ti.tm_sec / 60.0f) * 0.10472f;
@@ -886,18 +1158,22 @@ void drawAnalogClockU8g2(U8G2* d) {
   d->setFont(u8g2_font_5x7_t_cyrillic);
   auto drawSlotBox = [&](int bx, int by, const String &txt, bool canBlink) {
     if (txt.length() == 0) return;
-    int bw = d->getUTF8Width(txt.c_str()) + 5;
-    int x0 = bx - bw / 2;
+    int bw = min(126, (int)d->getUTF8Width(txt.c_str()) + 4);
+    int x0 = constrain(bx - bw / 2, 1, 127 - bw);
     if (canBlink && eyesBlink) { d->drawHLine(x0, by, bw); return; }
-    d->setDrawColor(0); d->drawBox(x0, by - 7, bw, 11); d->setDrawColor(1);
-    d->drawFrame(x0, by - 7, bw, 11); d->drawUTF8(x0 + 2, by + 2, txt.c_str());
+    d->setClipWindow(0, 0, 128, 64);
+    d->setDrawColor(0); d->drawBox(x0, by - 4, bw, 9); d->setDrawColor(1);
+    d->drawFrame(x0, by - 4, bw, 9); d->drawUTF8(x0 + 2, by + 3, txt.c_str());
+    d->setMaxClipWindow();
   };
-  drawSlotBox(cx, cy - 13, fmtAnalogSlot(cfg.analogTopFmt, ti), false);
+
+  drawSlotBox(cx, cy - 14, fmtAnalogSlot(cfg.analogTopFmt, ti), false);
   drawSlotBox(cx, cy + 14, fmtAnalogSlot(cfg.analogBotFmt, ti), false);
   int xL = (cfg.analogBoxPos == 1) ? 16 : (cx - 17), xR = (cfg.analogBoxPos == 1) ? 112 : (cx + 17);
   drawSlotBox(xL, cy, fmtAnalogSlot(cfg.analogLeftFmt, ti), true);
   drawSlotBox(xR, cy, fmtAnalogSlot(cfg.analogRightFmt, ti), true);
-  d->setDrawColor(0); d->drawDisc(cx, cy, 4); d->setDrawColor(1); d->drawCircle(cx, cy, 4);
+  d->setDrawColor(0); d->drawDisc(cx, cy, 4);
+  d->setDrawColor(1); d->drawCircle(cx, cy, 5);
   if ((millis() / 500UL) % 2 == 0) d->drawDisc(cx, cy, 1);
 }
 
@@ -908,34 +1184,36 @@ void drawMapOrRadarU8g2(U8G2* d, bool isRadar) {
   if (!isRadar) {
     char hdr[40]; snprintf(hdr, sizeof(hdr), "%s:%.6f|%.6f", state.gpsHasFix ? "GPS" : "РУЧН", state.curLat, state.curLon);
     d->drawUTF8(1, 7, hdr); d->drawFrame(0, 9, 128, 46);
-    static uint8_t mapMono[368]; static bool mapLoaded = false; static unsigned long lastMapChk = 0;
+    static uint8_t mapMono[682]; static bool mapLoaded = false; static unsigned long lastMapChk = 0;
     if (!mapLoaded || millis() - lastMapChk > 1500UL) {
       lastMapChk = millis();
       if (LittleFS.exists("/maps/tile.bin")) {
         File mf = LittleFS.open("/maps/tile.bin", FILE_READ);
-        if (mf && mf.size() >= 368) { mf.read(mapMono, 368); mapLoaded = true; }
+        if (mf && mf.size() >= 682) { mf.read(mapMono, 682); mapLoaded = true; }
         if (mf) mf.close();
       }
     }
     if (mapLoaded) {
-      for (int y = 0; y < 44; y++) for (int x = 0; x < 62; x++) {
-        int bitIdx = y * 64 + x;
-        if (mapMono[bitIdx >> 3] & (1 << (bitIdx & 7))) d->drawBox(2 + x * 2, 10 + y, 2, 1);
+      for (int y = 0; y < 44; y++) for (int x = 0; x < 124; x++) {
+        int bitIdx = y * 124 + x;
+        if (mapMono[bitIdx >> 3] & (1 << (bitIdx & 7))) d->drawPixel(2 + x, 10 + y);
       }
     }
-    int cx = 64, cy = 32; d->drawHLine(cx - 4, cy, 9); d->drawVLine(cx, cy - 4, 9);
+    int cx = 64, cy = 32;
     float scM = (cfg.mapSnapScaleM > 50) ? (float)cfg.mapSnapScaleM : (float)max((uint16_t)100, cfg.radarScaleM);
     for (const auto &n : state.loraNodes) {
-      if (fabs(n.lat) < 0.1 && fabs(n.lon) < 0.1) continue;
+      if (n.isImported || (fabs(n.lat) < 0.1 && fabs(n.lon) < 0.1)) continue;
       float dyM = (float)((n.lat - state.curLat) * 111320.0), dxM = (float)((n.lon - state.curLon) * 111320.0 * cos(state.curLat * 0.0174533));
       float rx = dxM * cosH - dyM * sinH, ry = dxM * sinH + dyM * cosH;
       int px = cx + (int)lroundf((rx / scM) * 56.0f), py = cy - (int)lroundf((ry / scM) * 20.0f);
       if (px > 3 && px < 123 && py > 11 && py < 52) {
-        d->drawDisc(px, py, 2);
-        String nm = (n.aliasName.length() > 0) ? n.aliasName : n.shortName;
-        d->drawUTF8(min(104, px + 3), py + 3, nm.substring(0, 4).c_str());
+        d->drawBox(px - 2, py - 2, 5, 5);
+        d->setDrawColor(0); d->drawBox(px - 1, py - 1, 3, 3);
+        d->setDrawColor(1); d->drawPixel(px, py);
       }
     }
+    d->setDrawColor(0); d->drawBox(cx - 5, cy - 1, 11, 3); d->drawBox(cx - 1, cy - 5, 3, 11);
+    d->setDrawColor(1); d->drawHLine(cx - 4, cy, 9); d->drawVLine(cx, cy - 4, 9);
     String mSc = (scM >= 1000.0f) ? (String((int)(scM / 1000.0f)) + "км") : (String((int)scM) + "м");
     d->drawUTF8(1, 63, ("КАРТА " + mSc).c_str());
     String tm = formatTimeHMBlink();
@@ -1088,18 +1366,37 @@ void updateDisplays() {
   SlideItem curCheck = carouselDeck.at(currentSlideIndex % carouselDeck.size());
   bool autoAdvance = (!cfg.manualCarousel || isTransSlide(curCheck.type));
   if (autoAdvance && !state.menuOpen && !state.launcherActive && (millis() - lastSlideSwitchMs >= currentSlideDurationMs)) nextCarouselSlide();
-  else if (cfg.manualCarousel && !state.menuOpen && !state.launcherActive && (curCheck.type == SLIDE_FACE || curCheck.type == SLIDE_CLOCK || curCheck.type == SLIDE_ANALOG_CLOCK)) {
-    if (state.manualSubSwitchMs == 0) state.manualSubSwitchMs = millis();
-    if (millis() - state.manualSubSwitchMs >= currentSlideDurationMs) {
-      state.manualSubSwitchMs = millis();
-      currentSlideDurationMs = (cfg.carouselSec == 0) ? random(3000, 15001) : ((unsigned long)cfg.carouselSec * 1000UL);
-      state.manualSubStep = (state.manualSubStep + 1) % 4;
-      SlideType seq[4] = { SLIDE_FACE, SLIDE_CLOCK, SLIDE_FACE, SLIDE_ANALOG_CLOCK };
-      for (size_t i = 0; i < carouselDeck.size(); i++) if (carouselDeck.at(i).type == seq[state.manualSubStep]) { currentSlideIndex = (int)i; break; }
+  else if (cfg.manualCarousel && !state.menuOpen && !state.launcherActive) {
+    bool isClkGrp = (curCheck.type == SLIDE_FACE || curCheck.type == SLIDE_CLOCK || curCheck.type == SLIDE_ANALOG_CLOCK);
+    if (cfg.manualClockMode) {
+      if (isClkGrp) {
+        state.manualLeaveClockMs = 0;
+        if (state.manualSubSwitchMs == 0) state.manualSubSwitchMs = millis();
+        if (millis() - state.manualSubSwitchMs >= currentSlideDurationMs) {
+          state.manualSubSwitchMs = millis(); lastSlideSwitchMs = millis();
+          currentSlideDurationMs = random(3000, 15001);
+          state.manualSubStep = (state.manualSubStep + 1) % 4;
+          SlideType seq[4] = { SLIDE_CLOCK, SLIDE_FACE, SLIDE_ANALOG_CLOCK, SLIDE_FACE };
+          for (size_t i = 0; i < carouselDeck.size(); i++) if (carouselDeck.at(i).type == seq[state.manualSubStep]) { currentSlideIndex = (int)i; break; }
+        }
+      } else {
+        if (state.manualLeaveClockMs == 0) state.manualLeaveClockMs = millis();
+        unsigned long retMs = (unsigned long)constrain((int)cfg.manualClockRetMin, 1, 9) * 60000UL;
+        if (millis() - state.manualLeaveClockMs >= retMs) {
+          state.manualLeaveClockMs = 0; state.manualSubStep = 0; state.manualSubSwitchMs = millis(); lastSlideSwitchMs = millis();
+          for (size_t i = 0; i < carouselDeck.size(); i++) if (carouselDeck.at(i).type == SLIDE_CLOCK) { currentSlideIndex = (int)i; break; }
+        }
+      }
+    }
+    if (!cfg.manualClockMode || !isClkGrp) {
+      if (millis() - lastSlideSwitchMs >= currentSlideDurationMs) {
+        lastSlideSwitchMs = millis(); currentSlideDurationMs = random(3000, 15001);
+        if (curCheck.type == SLIDE_STATUS) pickNextSystemMessage();
+      }
     }
   }
   SlideItem activeSlide = state.launcherActive ? SlideItem{SLIDE_LAUNCHER, -1, 0} : carouselDeck.at(currentSlideIndex % carouselDeck.size());
-  state.weatherSlideActive = (activeSlide.type == SLIDE_HOME || activeSlide.type == SLIDE_NET || activeSlide.type == SLIDE_LORA);
+  state.weatherSlideActive = (activeSlide.type == SLIDE_HOME || activeSlide.type == SLIDE_EXT_SENSOR || activeSlide.type == SLIDE_NET || activeSlide.type == SLIDE_LORA);
   state.chatSlideActive = (activeSlide.type == SLIDE_CHAT);
   bool anim = isAnimSlide(activeSlide.type); static unsigned long lastRenderMs = 0;
   if (millis() - lastRenderMs < (anim ? 33UL : 220UL)) return;
@@ -1115,15 +1412,25 @@ void updateDisplays() {
         rows[2] = en ? "Clock & Timers >" : "Часы и Таймеры >";
         rows[3] = en ? "Display & Mode >" : "Экран и Режим >";
         rows[4] = en ? "Jarvis AI >" : "Джарвис (ИИ) >";
-        rows[5] = en ? "Reboot" : "Перезагрузка";
-        rows[6] = en ? "Language: ENG" : "Язык: РУС";
+        rows[5] = en ? "PRG Clicks Help >" : "Клики PRG (Спр.) >";
+        rows[6] = en ? "Reboot" : "Перезагрузка";
+      } else if (lv == 1 && sb == 5) {
+        hdr = "КЛИКИ КНОПКИ PRG"; cnt = 6; rows[0] = "<- Назад";
+        rows[1] = "1:Слайд  2:Скан";
+        rows[2] = "3:Ярк.   4:Будил.";
+        rows[3] = "5:OLED Сон (1=Вкл)";
+        rows[4] = "6:2.4G   7:Погода";
+        rows[5] = "8:Инв 9:Тмр 10:А/Р";
       }
  else if (lv == 1 && sb == 1) {
-        hdr = "РАДИО 2.4 ГГЦ"; cnt = 4; rows[0] = "<- Назад";
+        hdr = "РАДИО 2.4 ГГЦ"; cnt = 6; rows[0] = "<- Назад";
         rows[1] = String(cfg.radio24Mode == 0 ? "* " : "  ") + "Wi-Fi";
         rows[2] = String(cfg.radio24Mode == 1 ? "* " : "  ") + "BLE";
         rows[3] = String(cfg.radio24Mode == 2 ? "* " : "  ") + "ВЫКЛ (Только LoRa)";
-      } else if (lv == 1 && sb == 2) {
+        rows[4] = "Точка доступа AP";
+        rows[5] = "WPS (Кнопка роут.)";
+      }
+ else if (lv == 1 && sb == 2) {
         hdr = "ЧАСЫ И ТАЙМЕРЫ"; cnt = 4; rows[0] = "<- Назад";
         rows[1] = "Таймер >"; rows[2] = "Будильник >"; rows[3] = "Дата / Время >";
       } else if (lv == 1 && sb == 3) {
@@ -1185,7 +1492,7 @@ void updateDisplays() {
     if (i2cMutex == nullptr || xSemaphoreTake(i2cMutex, pdMS_TO_TICKS(25)) == pdTRUE) {
       if (extU8g2 != nullptr) { if (!hasOvl) renderSlideU8g2(extU8g2, activeSlide); drawOverlayU8g2(extU8g2); }
       if (intOled != nullptr && cfg.internalOledEnabled) {
-        bool oledAwake = (cfg.intOledSleepMode == 0) || (cfg.intOledSleepMode == 1 && (millis() < state.intOledWakeUntilMs || hasOvl));
+        bool oledAwake = !state.oledManualSleep && ((cfg.intOledSleepMode == 0) || (cfg.intOledSleepMode == 1 && (millis() < state.intOledWakeUntilMs || hasOvl)));
         intOled->setPowerSave(oledAwake ? 0 : 1);
         if (oledAwake) {
           if (cfg.internalOledMirror || (extU8g2 == nullptr && extTft == nullptr && cfg.extDispBus == 0)) { if (!hasOvl) renderSlideU8g2(intOled, activeSlide); drawOverlayU8g2(intOled); }
@@ -1268,14 +1575,27 @@ void updateDisplays() {
       float hdRad = state.headingValid ? (-state.curHeadingDeg * 0.0174533f) : 0.0f;
       float cosH = cosf(hdRad), sinH = sinf(hdRad);
       if (isRad) {
+        if (cfg.radarMapBg && LittleFS.exists("/maps/tile.bin")) {
+          File mf = LittleFS.open("/maps/tile.bin", FILE_READ);
+          if (mf && mf.size() >= 3626) {
+            mf.seek(682); static uint8_t rgb332[2944]; mf.read(rgb332, 2944);
+            int pw = max(1, (vw - 8) / 64), ph = max(1, (vh - 18) / 46);
+            for (int y = 0; y < 46; y++) for (int x = 0; x < 64; x++) {
+              uint8_t c8 = rgb332[y * 64 + x];
+              uint16_t c16 = (((c8 & 0xE0) >> 1) << 8) | (((c8 & 0x1C) >> 1) << 6) | ((c8 & 0x03) << 2);
+              extTft->fillRect(vx + 4 + x * pw, vy + 14 + y * ph, pw, ph, c16);
+            }
+          }
+          if (mf) mf.close();
+        }
         extTft->drawCircle(cx, cy, r, cCyan); extTft->drawCircle(cx, cy, r / 2, 0x2965);
         const char* dirs[4] = {"N", "E", "S", "W"};
         for (int i = 0; i < 4; i++) { float a = hdRad + i * 1.570796f; extTft->setTextColor(cCyan, cBg); extTft->setTextSize(1); extTft->setCursor(cx + (int)lroundf(sinf(a) * (r - 8)) - 2, cy - (int)lroundf(cosf(a) * (r - 8)) - 3); extTft->print(dirs[i]); }
       } else {
         if (LittleFS.exists("/maps/tile.bin")) {
           File mf = LittleFS.open("/maps/tile.bin", FILE_READ);
-          if (mf && mf.size() >= 3312) {
-            mf.seek(368); static uint8_t rgb332[2944]; mf.read(rgb332, 2944);
+          if (mf && mf.size() >= 3626) {
+            mf.seek(682); static uint8_t rgb332[2944]; mf.read(rgb332, 2944);
             int pw = max(1, (vw - 8) / 64), ph = max(1, (vh - 18) / 46);
             for (int y = 0; y < 46; y++) for (int x = 0; x < 64; x++) {
               uint8_t c8 = rgb332[y * 64 + x];
@@ -1303,11 +1623,71 @@ void updateDisplays() {
           String nm = (n.aliasName.length() > 0) ? n.aliasName : n.shortName; extTft->setCursor(px + 4, py - 3); extTft->print(nm.substring(0, 4));
         }
       }
-      extTft->drawFastHLine(cx - 5, cy, 11, cRed); extTft->drawFastVLine(cx, cy - 5, 11, cRed);
+      extTft->fillRect(cx - 5, cy - 1, 11, 3, 0x0000); extTft->fillRect(cx - 1, cy - 5, 3, 11, 0x0000);
+      extTft->drawFastHLine(cx - 4, cy, 9, cRed); extTft->drawFastVLine(cx, cy - 4, 9, cRed);
       extTft->setTextColor(cAmb, isRad ? cBg : 0x0922); extTft->setTextSize(1); extTft->setCursor(vx + 5, vy + vh - 10);
       extTft->print((scM >= 1000.0f) ? (String((int)(scM / 1000.0f)) + "km") : (String((int)scM) + "m"));
     }
 
+    else if (activeSlide.type == SLIDE_WIFI) {
+      extTft->fillRect(vx + 2, vy + 2, vw - 4, vh - 4, cBg);
+      unsigned long cSec = (state.net24ConnStartMs > 0) ? ((millis() - state.net24ConnStartMs) / 1000UL) : 0;
+      char dB[16]; if (cSec < 3600UL) snprintf(dB, sizeof(dB), "%02lu:%02lus", cSec / 60UL, cSec % 60UL); else snprintf(dB, sizeof(dB), "%02lu:%02luh", cSec / 3600UL, (cSec % 3600UL) / 60UL);
+      bool isAp = (WiFi.getMode() & WIFI_AP) && (WiFi.status() != WL_CONNECTED), isSt = (WiFi.status() == WL_CONNECTED);
+      extTft->setTextColor(cCyan, cBg); extTft->setTextSize(2); extTft->setCursor(vx + 6, vy + 6);
+      extTft->print(cfg.radio24Mode == 1 ? (state.bleClientConnected ? "BLE: CONN" : "BLE: WAIT") : (isAp ? "WI-FI: AP" : (isSt ? "WI-FI: ON" : "WI-FI: ...")));
+      extTft->setCursor(vx + vw - 66, vy + 6); extTft->print(formatTimeHM(loc));
+      extTft->setTextColor(cWht, cBg); extTft->setCursor(vx + 6, vy + 32);
+      extTft->print((cfg.radio24Mode == 1 ? "RSSI:-- " : ("RSSI:" + String(isSt ? WiFi.RSSI() : 0) + " ")) + String(dB));
+      extTft->setCursor(vx + 6, vy + 56);
+      extTft->print(cfg.radio24Mode == 1 ? ("TO:" + state.blePeerName) : ("IP:" + (isAp ? WiFi.softAPIP().toString() : state.ipAddress)));
+      extTft->setCursor(vx + 6, vy + 80);
+      extTft->print(cfg.radio24Mode == 1 ? ("MAC:" + String((uint32_t)ESP.getEfuseMac(), HEX)) : ("SSID:" + (isAp ? String(cfg.apSsid) : WiFi.SSID())));
+    }
+    else if (activeSlide.type == SLIDE_BATTERY) {
+      extTft->fillRect(vx + 2, vy + 2, vw - 4, vh - 4, cBg);
+      bool extPwr = (state.usbPresent || state.batCharging || state.solarPct > 10);
+      extTft->setTextColor(extPwr ? cAmb : cCyan, cBg); extTft->setTextSize(2); extTft->setCursor(vx + 6, vy + 6);
+      extTft->print(extPwr ? (state.batPct >= 100 ? "AC 100%" : "CHARGING") : "BATTERY");
+      extTft->setCursor(vx + vw - 66, vy + 6); extTft->print(formatTimeHM(loc));
+      extTft->drawRect(vx + 6, vy + 32, 46, 20, cWht); extTft->fillRect(vx + 52, vy + 37, 4, 10, cWht);
+      int bars = (state.batPct >= 0) ? constrain((state.batPct * 7 + 50) / 100, 0, 7) : 0;
+      for (int b = 0; b < bars; b++) extTft->fillRect(vx + 9 + b * 6, vy + 35, 4, 14, extPwr ? cAmb : 0x07E0);
+      extTft->setTextColor(cWht, cBg); extTft->setCursor(vx + 62, vy + 34);
+      extTft->print(state.batPct >= 0 ? (String(state.batPct) + "% " + String(state.batVolts, 2) + "V") : "NO BAT");
+      unsigned long sec = extPwr ? ((state.batChgStartMs > 0) ? (millis() - state.batChgStartMs) / 1000UL : 0) : ((state.batDischStartMs > 0) ? (millis() - state.batDischStartMs) / 1000UL : 0);
+      char dB[16]; if (sec < 3600UL) snprintf(dB, sizeof(dB), "%02lu:%02lus", sec / 60UL, sec % 60UL); else snprintf(dB, sizeof(dB), "%02lu:%02luh", sec / 3600UL, (sec % 3600UL) / 60UL);
+      extTft->setCursor(vx + 6, vy + 62); extTft->print((extPwr ? "PWR: " : "BAT: ") + String(dB));
+    }
+    else if (activeSlide.type == SLIDE_NODES_LIST) {
+      extTft->fillRect(vx + 2, vy + 2, vw - 4, vh - 4, cBg);
+      extTft->setTextColor(cCyan, cBg); extTft->setTextSize(2); extTft->setCursor(vx + 6, vy + 6); extTft->print("NODES");
+      extTft->setCursor(vx + vw - 66, vy + 6); extTft->print(formatTimeHM(loc));
+      extTft->drawFastHLine(vx + 4, vy + 25, vw - 8, cCyan); extTft->drawFastVLine(vx + vw / 2, vy + 26, vh - 30, cCyan);
+      bool showBars = ((millis() - lastSlideSwitchMs) >= (currentSlideDurationMs / 2UL));
+      int colW = vw / 2 - 8;
+      for (int k = 0; k < 6 && k < (int)state.loraNodes.size(); k++) {
+        const auto &nd = state.loraNodes[k]; int cx = vx + 6 + (k / 3) * (vw / 2), cy = vy + 32 + (k % 3) * 26;
+        extTft->setTextColor(cWht, cBg); extTft->setCursor(cx, cy); extTft->print(nd.shortName.substring(0, 4));
+        unsigned long ago = nd.lastSeen > 0 ? (millis() - nd.lastSeen) / 1000UL : 999999UL;
+        if (showBars && nd.lastSeen > 0 && ago <= 10800UL) {
+          int bars = (nd.snr >= 5.0f && nd.rssi > -95) ? 4 : (nd.snr >= 0.0f ? 3 : 2);
+          for (int b = 0; b < 4; b++) { int bh = 4 + b * 3; if (b < bars) extTft->fillRect(cx + colW - 22 + b * 5, cy + 14 - bh, 4, bh, 0x07E0); else extTft->drawRect(cx + colW - 22 + b * 5, cy + 14 - bh, 4, bh, cWht); }
+        } else { extTft->setTextColor(cAmb, cBg); extTft->setCursor(cx + colW - 36, cy); extTft->print(ago < 60 ? "<1m" : (ago < 3600 ? String(ago / 60) + "m" : String(ago / 3600) + "h")); }
+      }
+    }
+    else if (activeSlide.type == SLIDE_LORA_INFO) {
+      extTft->fillRect(vx + 2, vy + 2, vw - 4, vh - 4, cBg);
+      int onC = 0; for (const auto &nd : state.loraNodes) if (nd.lastSeen > 0 && (millis() - nd.lastSeen) <= 10800000UL) onC++;
+      extTft->setTextColor(cCyan, cBg); extTft->setTextSize(2); extTft->setCursor(vx + 6, vy + 6); extTft->print("@" + String(onC) + "/" + String(state.loraNodes.size()));
+      extTft->setCursor(vx + vw - 66, vy + 6); extTft->print(formatTimeHM(loc));
+      extTft->drawFastHLine(vx + 4, vy + 25, vw - 8, cCyan);
+      extTft->setTextColor(cAmb, cBg); extTft->setCursor(vx + 8, vy + 30); extTft->print(String(cfg.nodeLongName) + " (" + String(cfg.nodeShortName) + ")");
+      extTft->setTextColor(cWht, cBg); extTft->setCursor(vx + 8, vy + 52); extTft->print(String(cfg.loraFreq + cfg.loraFreqOffset, 3) + " S" + String(cfg.loraChanNum) + "/H" + String(cfg.loraHopLimit));
+      int barW = vw - 66; extTft->drawRect(vx + 8, vy + 78, barW, 14, cWht);
+      extTft->fillRect(vx + 10, vy + 80, constrain((barW - 4) * state.loraAirUtilPct / 100, 0, barW - 4), 10, 0x07E0);
+      extTft->setCursor(vx + barW + 14, vy + 77); extTft->print(String(state.loraAirUtilPct) + "%");
+    }
     else if (activeSlide.type == SLIDE_ALARM) { extTft->setTextColor(cAmb, cBg); extTft->setTextSize(2); extTft->setCursor(vx + 10, vy + 8); extTft->print("ALARM"); char ab[8]; snprintf(ab, sizeof(ab), "%02u:%02u", cfg.alarmHour, cfg.alarmMin); extTft->setTextColor(cWht, cBg); extTft->setTextSize(3); extTft->setCursor(vx + 10, vy + 36); extTft->print(ab); }
     else if (activeSlide.type == SLIDE_TIMER) { long remMs = (state.timerEndMs > millis()) ? (long)(state.timerEndMs - millis()) : 0L; uint32_t totSec = (uint32_t)(remMs / 1000L); extTft->setTextColor(cAmb, cBg); extTft->setTextSize(2); extTft->setCursor(vx + 10, vy + 8); extTft->print("TIMER"); extTft->setTextColor((totSec < 10) ? cRed : cWht, cBg); extTft->setTextSize(3); extTft->setCursor(vx + 10, vy + 36); extTft->print(String(totSec) + "s"); }
     else { extTft->setTextColor(cCyan, cBg); extTft->setTextSize(2); extTft->setCursor(vx + 8, vy + 10); extTft->print(formatTimeHMS(loc)); extTft->setTextColor(cWht, cBg); extTft->setCursor(vx + 8, vy + 38); extTft->print("IN:" + fmtTemp(state.homeTemp)); extTft->setCursor(vx + 8, vy + 64); extTft->print("OUT:" + fmtTemp(state.netTemp)); }

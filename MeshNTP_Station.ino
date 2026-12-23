@@ -54,9 +54,11 @@ bool connectBestSavedWifi() {
   if (bestSsid.length() == 0) return false;
   strlcpy(cfg.wifiSsid, bestSsid.c_str(), sizeof(cfg.wifiSsid));
   strlcpy(cfg.wifiPass, bestPass.c_str(), sizeof(cfg.wifiPass));
+  WiFi.disconnect(false);
+  delay(100);
   WiFi.begin(bestSsid.c_str(), bestPass.c_str());
   unsigned long t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 12000) delay(250);
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(250);
   return (WiFi.status() == WL_CONNECTED);
 }
 
@@ -97,52 +99,155 @@ void startWpsPbc() {
   }
 }
 
+void startManualApMode() {
+  WiFi.persistent(false);
+  WiFi.disconnect(false);
+  WiFi.mode(WIFI_AP_STA);
+  delay(100);
+  String apName = (strlen(cfg.apSsid) > 0) ? String(cfg.apSsid) : ("Mesh_" + String(cfg.nodeShortName));
+  if (cfg.guestPortalEnabled) {
+    WiFi.softAPConfig(IPAddress(10, 1, 1, 1), IPAddress(10, 1, 1, 1), IPAddress(255, 255, 255, 0));
+    WiFi.softAP(apName.c_str());
+  } else {
+    WiFi.softAP(apName.c_str(), (strlen(cfg.apPass) >= 8) ? cfg.apPass : "12345678");
+  }
+  state.ipAddress = WiFi.softAPIP().toString() + " (AP)";
+  addSysLog("WIFI", "Ручной запуск AP [" + apName + "]: " + state.ipAddress);
+}
+
 void setupWifi() {
+  WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
+  WiFi.setTxPower(WIFI_POWER_19_5dBm);
+  delay(100);
   if (cfg.wifiLongRange) esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B);
+  bool staOk = connectBestSavedWifi();
   wifi_power_t pwr = WIFI_POWER_19_5dBm;
   if (cfg.wifiTxPower == 1) pwr = WIFI_POWER_15dBm;
   else if (cfg.wifiTxPower == 2) pwr = WIFI_POWER_11dBm;
   else if (cfg.wifiTxPower == 3) pwr = WIFI_POWER_8_5dBm;
   WiFi.setTxPower(pwr);
-  bool staOk = connectBestSavedWifi();
-  String apName = (strlen(cfg.apSsid) > 0) ? String(cfg.apSsid) : String("Meshtastic-ZLA");
+  String apName = (strlen(cfg.apSsid) > 0) ? String(cfg.apSsid) : ("Mesh_" + String(cfg.nodeShortName));
   if (staOk && !cfg.guestPortalEnabled) {
     state.ipAddress = WiFi.localIP().toString();
     addSysLog("WIFI", "STA (" + String(cfg.wifiSsid) + "): " + state.ipAddress);
   } else {
     WiFi.mode(staOk ? WIFI_AP_STA : WIFI_AP);
-    WiFi.softAPConfig(IPAddress(10, 1, 1, 1), IPAddress(10, 1, 1, 1), IPAddress(255, 255, 255, 0));
-    if (cfg.guestPortalEnabled) WiFi.softAP(apName.c_str());
-    else WiFi.softAP(apName.c_str(), cfg.apPass);
-    state.ipAddress = staOk ? (WiFi.localIP().toString() + " + AP") : "10.1.1.1 (AP)";
+    delay(100);
+    if (cfg.guestPortalEnabled) {
+      WiFi.softAPConfig(IPAddress(10, 1, 1, 1), IPAddress(10, 1, 1, 1), IPAddress(255, 255, 255, 0));
+      WiFi.softAP(apName.c_str());
+    } else {
+      WiFi.softAP(apName.c_str(), (strlen(cfg.apPass) >= 8) ? cfg.apPass : "12345678");
+    }
+    state.ipAddress = staOk ? (WiFi.localIP().toString() + " + AP") : (WiFi.softAPIP().toString() + " (AP)");
     addSysLog("WIFI", "Поднята AP [" + apName + "]: " + state.ipAddress);
   }
 }
+
 #define NUS_SRV_UUID "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
 #define NUS_RX_UUID  "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
 #define NUS_TX_UUID  "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
 BLEServer* pBleSrv = nullptr;
 BLECharacteristic* pBleTxChar = nullptr;
 
+void applySerialCleanBoot() {
+  String keepSsid = String(cfg.wifiSsid), keepPass = String(cfg.wifiPass);
+  prefs.begin("mesh_ai_hub", false); prefs.clear(); prefs.end();
+  if (LittleFS.begin(true) && LittleFS.exists("/config.bak")) LittleFS.remove("/config.bak");
+  memset(&cfg, 0, sizeof(SystemConfig));
+  strlcpy(cfg.wifiSsid, keepSsid.length() > 0 ? keepSsid.c_str() : DEFAULT_WIFI_SSID, sizeof(cfg.wifiSsid));
+  strlcpy(cfg.wifiPass, keepSsid.length() > 0 ? keepPass.c_str() : DEFAULT_WIFI_PASS, sizeof(cfg.wifiPass));
+  strlcpy(cfg.apSsid, "Meshtastic-District", sizeof(cfg.apSsid));
+  strlcpy(cfg.apPass, "12345678", sizeof(cfg.apPass));
+  strlcpy(cfg.ntpPool, "ru.pool.ntp.org, ntp.ix.ru, pool.ntp.org", sizeof(cfg.ntpPool));
+  cfg.gmtOffsetSec = 10800; cfg.ntpServerEnabled = true; cfg.wifiTxPower = 1;
+  cfg.loraFreq = 869.075f; cfg.loraBw = 250.0f; cfg.loraSf = 11; cfg.loraCr = 5;
+  cfg.loraHopLimit = 3; cfg.loraBeaconSec = 3600; cfg.loraPosSec = 3600; cfg.loraTelMin = 30;
+  cfg.ipAutoPollEnabled = true; cfg.ipAutoPollMin = 4;
+  cfg.internalOledEnabled = true; cfg.internalOledBrightness = 200; cfg.intOledSda = 17; cfg.intOledScl = 18; cfg.intOledRst = 21;
+  cfg.ledNormPct = 60; cfg.ledErrPct = 88; cfg.nightDimPct = 35;
+  cfg.faceScreenEnabled = true; cfg.clockScreenEnabled = true; cfg.statusScreenEnabled = true; cfg.ntpScreenEnabled = true;
+  saveConfig();
+  Serial.println("[USB] Выполнен ЧИСТЫЙ СТАРТ (Wi-Fi сохранён). Перезагрузка...");
+  delay(300); ESP.restart();
+}
+
+void applySerialBoardPreset(String p) {
+  p.trim(); p.toLowerCase();
+  if (p == "zero" || p == "clean") { applySerialCleanBoot(); return; }
+  if (p == "v43" || p == "v42") {
+    cfg.loraCsPin = 8; cfg.loraDio1Pin = 14; cfg.loraRstPin = 12; cfg.loraBusyPin = 13;
+    cfg.loraSckPin = 9; cfg.loraMisoPin = 11; cfg.loraMosiPin = 10;
+    cfg.loraFemPwrPin = 7; cfg.loraFemCsdPin = 2; cfg.loraFemRxPin = 5; cfg.loraFemTxPin = (p == "v42" ? 46 : 0); cfg.loraVextPin = 36;
+    cfg.sensorSdaPin = 17; cfg.sensorSclPin = 18; cfg.intOledSda = 17; cfg.intOledScl = 18; cfg.intOledRst = 21;
+    cfg.extDispBus = 2; cfg.extDispChip = 2; cfg.extDispW = 240; cfg.extDispH = 320;
+    cfg.extDispSdaMosi = 45; cfg.extDispSclSclk = 47; cfg.extDispCs = 48; cfg.extDispDc = 15; cfg.extDispRst = 16; cfg.extDispBl = 6;
+    cfg.gpsPwrPin = 34; cfg.gpsRxPin = 42; cfg.gpsTxPin = 41; cfg.batAdcPin = 1; cfg.batDivMult = 4.90f; cfg.launcherBtnPin = 33;
+    cfg.pca9685Enabled = true; cfg.mcp23017Enabled = false;
+    cfg.ledLoraPin = 100; cfg.ledMqttPin = 101; cfg.ledWifiPin = 102; cfg.ledBlePin = 103; cfg.ledGpsPin = 104; cfg.ledUsbPin = 105;
+    cfg.ledChgPin = 106; cfg.ledBatPin = 107; cfg.ledAlarmPin = 108; cfg.ledTimerPin = 109; cfg.ledAiPin = 110; cfg.ledNetPin = 111;
+    cfg.rgbMode = 1; cfg.rgbRPin = 112; cfg.rgbGPin = 113; cfg.rgbBPin = 114;
+    cfg.loraEnabled = true; cfg.loraTxEnabled = true; cfg.mqttEnabled = true; cfg.gpsEnabled = true; cfg.internalOledEnabled = true;
+    cfg.enabledModulesMask = 63;
+  } else if (p == "v3") {
+    cfg.loraCsPin = 8; cfg.loraDio1Pin = 14; cfg.loraRstPin = 12; cfg.loraBusyPin = 13;
+    cfg.loraSckPin = 9; cfg.loraMisoPin = 11; cfg.loraMosiPin = 10;
+    cfg.loraFemPwrPin = 0; cfg.loraFemCsdPin = 0; cfg.loraFemRxPin = 0; cfg.loraFemTxPin = 0; cfg.loraVextPin = 21;
+    cfg.sensorSdaPin = 17; cfg.sensorSclPin = 18; cfg.intOledSda = 17; cfg.intOledScl = 18; cfg.intOledRst = 21;
+    cfg.batAdcPin = 1; cfg.batDivMult = 4.90f; cfg.ledLoraPin = 35;
+    cfg.loraEnabled = true; cfg.loraTxEnabled = true; cfg.internalOledEnabled = true; cfg.extDispBus = 0; cfg.pca9685Enabled = false;
+    cfg.enabledModulesMask = 15;
+  } else if (p == "c3") {
+    cfg.loraCsPin = 7; cfg.loraDio1Pin = 3; cfg.loraRstPin = 2; cfg.loraBusyPin = 10;
+    cfg.loraSckPin = 4; cfg.loraMisoPin = 5; cfg.loraMosiPin = 6; cfg.loraFemRxPin = 20; cfg.loraVextPin = 0;
+    cfg.sensorSdaPin = 8; cfg.sensorSclPin = 9; cfg.intOledSda = 8; cfg.intOledScl = 9; cfg.intOledRst = 0;
+    cfg.batAdcPin = 0; cfg.solarAdcPin = 1; cfg.sdCsPin = 21; cfg.ledLoraPin = 8;
+    cfg.loraEnabled = true; cfg.loraTxEnabled = true; cfg.internalOledEnabled = false; cfg.extDispBus = 0; cfg.enabledModulesMask = 7;
+  } else if (p == "s3m") {
+    cfg.loraCsPin = 10; cfg.loraDio1Pin = 4; cfg.loraRstPin = 5; cfg.loraBusyPin = 6;
+    cfg.loraSckPin = 12; cfg.loraMisoPin = 13; cfg.loraMosiPin = 11; cfg.loraVextPin = 0;
+    cfg.sensorSdaPin = 8; cfg.sensorSclPin = 9; cfg.intOledSda = 8; cfg.intOledScl = 9; cfg.batAdcPin = 1; cfg.ledLoraPin = 48;
+    cfg.loraEnabled = true; cfg.loraTxEnabled = true; cfg.internalOledEnabled = false; cfg.extDispBus = 0; cfg.enabledModulesMask = 15;
+  } else if (p == "cls" || p == "clse") {
+    cfg.loraCsPin = 5; cfg.loraDio1Pin = 26; cfg.loraRstPin = 14; cfg.loraBusyPin = 27;
+    cfg.loraSckPin = 18; cfg.loraMisoPin = 19; cfg.loraMosiPin = 23;
+    cfg.loraFemRxPin = (p == "clse" ? 4 : 0); cfg.loraFemTxPin = (p == "clse" ? 16 : 0); cfg.loraVextPin = 0;
+    cfg.sensorSdaPin = 21; cfg.sensorSclPin = 22; cfg.intOledSda = 21; cfg.intOledScl = 22; cfg.batAdcPin = 35; cfg.ledLoraPin = 2;
+    cfg.loraEnabled = true; cfg.loraTxEnabled = true; cfg.internalOledEnabled = false; cfg.extDispBus = 0; cfg.enabledModulesMask = 15;
+  } else {
+    Serial.println("[USB] Неизвестный пресет. Доступны: zero, v43, v42, v3, c3, s3m, cls, clse");
+    return;
+  }
+  strlcpy(cfg.hwPresetId, p.c_str(), sizeof(cfg.hwPresetId));
+  saveConfig();
+  Serial.println("[USB] Применён пресет [" + p + "]. Перезагрузка...");
+  delay(300); ESP.restart();
+}
+
 void processStationCmd(String line) {
   line.trim();
   if (line.length() == 0) return;
   if (line.startsWith("wifi ")) {
-    int sp = line.indexOf(' ', 5);
+    int sp = line.lastIndexOf(' ');
     if (sp > 5) {
       String ssid = line.substring(5, sp), pass = line.substring(sp + 1);
       ssid.trim(); pass.trim();
+      Serial.println("[USB] Сохраняю Wi-Fi [" + ssid + "] и перезагружаюсь...");
       strlcpy(cfg.wifiSsid, ssid.c_str(), sizeof(cfg.wifiSsid));
       strlcpy(cfg.wifiPass, pass.c_str(), sizeof(cfg.wifiPass));
-      cfg.radio24Mode = 0; saveConfig(); delay(200); ESP.restart();
+      saveWifiEntry(ssid, pass);
+      cfg.radio24Mode = 0; saveConfig(); delay(300); ESP.restart();
+    } else {
+      Serial.println("[USB] Формат: wifi ИМЯ_СЕТИ ПАРОЛЬ");
     }
   } else if (line.startsWith("mode ")) {
     uint8_t m = line.substring(5).toInt();
     cfg.radio24Mode = (m <= 2) ? m : 0;
     saveConfig(); delay(200); ESP.restart();
   } else if (line == "scan") { triggerNodeScan(); }
+  else if (line == "ble_pair") { state.bleAdvUntilMs = millis() + 60000UL; BLEDevice::startAdvertising(); addSysLog("BLE", "Окно спаривания открыто на 60 сек"); }
   else if (line == "next") { state.nextSlideRequested = true; }
   else if (line == "wake") { triggerJarvisWake(); }
   else if (line == "r1") { setRelayState(1, !state.relay1State); }
@@ -155,11 +260,22 @@ void processStationCmd(String line) {
   else if (line == "car") { cfg.manualCarousel = !cfg.manualCarousel; saveConfig(); }
   else if (line == "alm") { cfg.alarmEnabled = !cfg.alarmEnabled; saveConfig(); }
   else if (line == "clrlog") { state.sysLogs.clear(); rtcSavedLogCnt = 0; prefs.begin("mesh_ai_hub", false); prefs.remove("l_logs"); prefs.end(); }
+  else if (line == "clean_boot" || line == "reset_zero") { applySerialCleanBoot(); }
+  else if (line == "presets" || line == "help") { Serial.println("[USB] Команды: clean_boot | preset <v43|v42|v3|c3|s3m|cls|clse|zero> | wifi <SSID> <PASS> | ip | scan | reboot"); }
+  else if (line.startsWith("preset ")) { applySerialBoardPreset(line.substring(7)); }
   else if (line == "reboot") { delay(200); ESP.restart(); }
 }
 class NusSrvCb : public BLEServerCallbacks {
-  void onConnect(BLEServer* s) {}
-  void onDisconnect(BLEServer* s) { s->getAdvertising()->start(); }
+  void onConnect(BLEServer* s) override {
+    if (millis() > state.bleAdvUntilMs && state.bleAdvUntilMs != 0) {
+      s->disconnect(s->getConnId());
+      addSysLog("BLE", "Отклонён вход вне окна спаривания");
+      return;
+    }
+    state.bleClientConnected = true; state.blePeerName = "Доверенный пульт";
+    state.bleAdvUntilMs = 0;
+  }
+  void onDisconnect(BLEServer* s) override { state.bleClientConnected = false; state.blePeerName = ""; state.blePeerMac = ""; }
 };
 
 class NusRxCb : public BLECharacteristicCallbacks {
@@ -285,25 +401,67 @@ void handleUsbSerialCommands() {
   if (line == "ip") Serial.println("[USB] IP/MAC: " + state.ipAddress);
   else processStationCmd(line);
 }
-void bgWorkerTask(void* pvParameters) {
+void radioLoRaTask(void* pvParameters) {
   for (;;) {
-    if (cfg.radio24Mode == 1) updateBleScanner();
-    if (i2cMutex != nullptr) xSemaphoreTake(i2cMutex, portMAX_DELAY);
-    updateSensorsAndGps();
-    if (i2cMutex != nullptr) xSemaphoreGive(i2cMutex);
-    updateNtpAndClock();
     updateLoraMesh();
-    if (cfg.radio24Mode == 0) {
-      updateInternetWeather();
-      updateKoboldAiName();
-    }
-    vTaskDelay(pdMS_TO_TICKS(10));
+    vTaskDelay(pdMS_TO_TICKS(5));
   }
 }
+
+void netWebTask(void* pvParameters) {
+  for (;;) {
+    if (cfg.radio24Mode == 1) {
+      updateBleScanner();
+    } else if (cfg.radio24Mode == 0 && WiFi.status() == WL_CONNECTED) {
+      if (checkRealInternet()) {
+        updateInternetWeather();
+        updateKoboldAiName();
+      }
+    }
+    updateNtpAndClock();
+    vTaskDelay(pdMS_TO_TICKS(25));
+  }
+}
+
+void sensorsStorageTask(void* pvParameters) {
+  for (;;) {
+    if (i2cMutex != nullptr) xSemaphoreTake(i2cMutex, portMAX_DELAY);
+    updateSlowSensorsAndGps();
+    if (i2cMutex != nullptr) xSemaphoreGive(i2cMutex);
+    vTaskDelay(pdMS_TO_TICKS(40));
+  }
+}
+
+void ipPollTask(void* pvParameters) {
+  static bool bootIpProbeDone = false;
+  for (;;) {
+    if (cfg.radio24Mode == 0 && WiFi.status() == WL_CONNECTED && cfg.ipAutoPollEnabled && millis() > 12000UL) {
+      unsigned long intervalMs = (unsigned long)constrain((int)cfg.ipAutoPollMin, 1, 99) * 60000UL;
+      std::vector<String> ipList;
+      for (const auto &n : state.loraNodes) {
+        if (n.via == "IP" && (!bootIpProbeDone || n.lastIpPollMs == 0 || (millis() - n.lastIpPollMs >= intervalMs))) {
+          ipList.push_back(n.id);
+        }
+      }
+      for (const auto &targetIp : ipList) {
+        runSingleIpSensorPoll(targetIp, cfg.ipAutoPollMin, !bootIpProbeDone, true);
+        unsigned long endMs = millis();
+        for (auto &nd : state.loraNodes) if (nd.id == targetIp) { nd.lastIpPollMs = endMs; break; }
+        vTaskDelay(pdMS_TO_TICKS(500));
+      }
+      bootIpProbeDone = true;
+    }
+    vTaskDelay(pdMS_TO_TICKS(1000));
+  }
+}
+
 void setup() {
-  Serial.begin(115200); delay(300);
-  i2cMutex = xSemaphoreCreateMutex();
+  Serial.begin(115200); delay(500);
+  Serial.println("\n[BOOT] 1. Start setup");
+  i2cMutex = xSemaphoreCreateBinary();
+  if (i2cMutex != nullptr) xSemaphoreGive(i2cMutex);
   loadConfig();
+  Serial.println("[BOOT] 2. Config loaded");
   syncSavedLoraIds();
   restoreClockOnBoot();
   prefs.begin("mesh_ai_hub", true);
@@ -320,14 +478,17 @@ void setup() {
   } else {
     for (uint8_t i = 0; i < rtcSavedLogCnt && i < 14; i++) state.sysLogs.push_back(String(rtcSavedLogs[i]));
   }
+  Serial.println("[BOOT] 3. Radio24 start");
   if (cfg.radio24Mode == 1) setupBleScanner();
   else if (cfg.radio24Mode == 2) { WiFi.mode(WIFI_OFF); btStop(); state.ipAddress = "2.4G OFF"; addSysLog("2.4G", "Тихий режим: Wi-Fi и BLE выключены"); }
   else setupWifi();
+  Serial.println("[BOOT] 4. Sensors & GPS");
   initSensorsAndGps();
   if (cfg.radio24Mode == 0) {
     initNtpService();
     if (WiFi.status() == WL_CONNECTED) syncInternetNtp();
   }
+  Serial.println("[BOOT] 5. LoRa init");
   initLoraModule();
   if (cfg.deepSleepEnabled && cfg.loraEnabled) {
     RTC_DATA_ATTR static uint16_t dsWakeCnt = 0;
@@ -340,10 +501,25 @@ void setup() {
     esp_sleep_enable_timer_wakeup(sleepUs);
     esp_deep_sleep_start();
   }
+  Serial.println("[BOOT] 6. Displays init");
   initDisplays();
+  Serial.println("[BOOT] 7. WebServer init");
   if (cfg.radio24Mode == 0) initWebServer();
-  xTaskCreatePinnedToCore(bgWorkerTask, "bgWorker", 12288, NULL, 1, NULL, 0);
+  Serial.println("[BOOT] 8. Ready!");
+#if CONFIG_FREERTOS_UNICORE
+  xTaskCreate(radioLoRaTask,      "radioLoRa", 8192, NULL, 3, NULL);
+  xTaskCreate(netWebTask,         "netWeb",    8192, NULL, 2, NULL);
+  xTaskCreate(sensorsStorageTask, "sensStore", 6144, NULL, 1, NULL);
+  xTaskCreate(ipPollTask,         "ipPoll",    8192, NULL, 1, NULL);
+#else
+  xTaskCreatePinnedToCore(radioLoRaTask,      "radioLoRa", 8192, NULL, 3, NULL, 1);
+  xTaskCreatePinnedToCore(netWebTask,         "netWeb",    8192, NULL, 2, NULL, 0);
+  xTaskCreatePinnedToCore(sensorsStorageTask, "sensStore", 6144, NULL, 1, NULL, 0);
+  xTaskCreatePinnedToCore(ipPollTask,         "ipPoll",    8192, NULL, 1, NULL, 0);
+#endif
+
 }
+
 void loop() {
   static bool lowBatSaved = false;
   if (state.batPct >= 0 && !state.usbPresent) {
@@ -369,8 +545,11 @@ void loop() {
     } else weakSinceMs = 0;
   }
   if (state.wpsActive && millis() >= state.wpsUntilMs) { esp_wifi_wps_disable(); state.wpsActive = false; state.wpsStatus = "Время WPS истекло"; }
+  updateUiInputsFast();
   handleUsbSerialCommands();
   if (cfg.radio24Mode == 0) handleWebServer();
-  updateDisplays(); delay(2);
+  updateDisplays();
+  vTaskDelay(pdMS_TO_TICKS(5));
 }
+
 

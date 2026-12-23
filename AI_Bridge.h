@@ -28,13 +28,13 @@ void addChatMessage(const String &sender, const String &text, bool isIncomingLor
   m.isIncomingLora = isIncomingLora;
   m.viaMask = viaBit;
   state.chatHistory.push_back(m);
-  if (state.chatHistory.size() > 25) state.chatHistory.erase(state.chatHistory.begin());
+  if (state.chatHistory.size() > 100) state.chatHistory.erase(state.chatHistory.begin());
   state.newChatAlert = true;
   if (isIncomingLora) state.unreadMeshMsg = true;
 }
 
 void forwardTextToPcGateway(const String &sender, const String &text, bool speakAloud) {
-  if (!cfg.aiGatewayEnabled || WiFi.status() != WL_CONNECTED) return;
+  if (!cfg.aiGatewayEnabled || WiFi.status() != WL_CONNECTED || !state.hasInternet) return;
   if (speakAloud) { state.voiceListening = true; state.voiceActiveUntil = millis() + 6000; }
   HTTPClient http;
   String url = "http://" + String(cfg.pcHostIp) + ":" + String(cfg.bridgePort) + "/lora_event";
@@ -70,7 +70,7 @@ void updateKoboldAiName() {
   static unsigned long lastChkMs = 0;
   if (millis() - lastChkMs < 60000UL && lastChkMs != 0) return;
   lastChkMs = millis();
-  if (!cfg.aiGatewayEnabled || WiFi.status() != WL_CONNECTED) { state.runtimeAiName = ""; return; }
+  if (!cfg.aiGatewayEnabled || WiFi.status() != WL_CONNECTED || !state.hasInternet) { state.runtimeAiName = ""; return; }
   HTTPClient http;
   http.begin("http://" + String(cfg.pcHostIp) + ":" + String(cfg.koboldPort) + "/api/v1/model");
   http.setTimeout(800);
