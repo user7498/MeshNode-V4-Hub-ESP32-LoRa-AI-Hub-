@@ -7,13 +7,17 @@
     body { font-family: monospace; background: #0f172a; color: #e2e8f0; padding: 15px; }
     .node { border: 1px solid #334155; background: #1e293b; padding: 10px; margin-bottom: 8px; border-radius: 6px; }
     .ok { color: #4ade80; } .err { color: #f87171; }
+    button { padding: 6px 12px; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-family: inherit; }
+    button:disabled { background: #334155 !important; color: #64748b; cursor: not-allowed; }
   </style>
 </head>
 <body>
   <h3>Узлы сети Meshtastic (<span id="ip_lbl">192.168.88.20</span>)</h3>
-  <div style="margin-bottom:10px;">
-    <input id="ip_in" value="192.168.88.20" style="padding:5px;background:#1e293b;color:#fff;border:1px solid #475569;">
-    <button onclick="syncNodes()" style="padding:6px 12px;background:#0284c7;color:#fff;border:none;cursor:pointer;">Обновить базу</button>
+  <div style="margin-bottom:10px; display:flex; gap:6px; flex-wrap:wrap;">
+    <input id="ip_in" value="192.168.88.20" style="padding:5px;background:#1e293b;color:#fff;border:1px solid #475569;border-radius:4px;">
+    <button onclick="syncNodes()" style="background:#0284c7;">Обновить базу</button>
+    <button id="btnSaveJson" onclick="saveNodesJson()" style="background:#059669;" disabled>Сохранить JSON</button>
+    <button id="btnClearCache" onclick="clearCache()" style="background:#d97706;" disabled>Очистить кэш</button>
   </div>
   <div id="status">Готов к опросу...</div>
   <div id="nodes" style="margin-top:10px;"></div>
@@ -23,7 +27,10 @@
 
     function render() {
       const list = Object.values(cache);
-      document.getElementById("nodes").innerHTML = list.length ? list.map(n => `
+      const isEmpty = (list.length === 0);
+      document.getElementById("btnSaveJson").disabled = isEmpty;
+      document.getElementById("btnClearCache").disabled = isEmpty;
+      document.getElementById("nodes").innerHTML = !isEmpty ? list.map(n => `
         <div class="node">
           <b>[${n.sn || "???"}] ${n.ln || "Без имени"}</b> (${n.id})<br>
           Координаты: ${n.lat ? n.lat.toFixed(5) + ", " + n.lon.toFixed(5) : "нет"}
@@ -40,7 +47,7 @@
         if (w === 2) {
           const l = rdV(u8, o), sub = u8.slice(o.i, o.i + l); o.i += l;
           if (f === 4) {
-            let so = { i: 0 }, num = 0, sn = "", ln = "", lat = 0, lon = 0;
+            let so = { i: 0 }, num = 0, sn = "", ln = "", pk = "", lat = 0, lon = 0, rl = 0, hw = 0;
             while (so.i < sub.length) {
               const st = rdV(sub, so), sf = st >> 3, sw = st & 7;
               if (sw === 0) { const v = rdV(sub, so); if (sf === 1) num = v; }
@@ -50,8 +57,16 @@
                   let uo = { i: 0 };
                   while (uo.i < sb.length) {
                     const ut = rdV(sb, uo), uf = ut >> 3, uw = ut & 7;
-                    if (uw === 2) { const ul = rdV(sb, uo), tx = new TextDecoder().decode(sb.slice(uo.i, uo.i + ul)); uo.i += ul; if (uf === 2) ln = tx; else if (uf === 3) sn = tx; }
-                    else if (uw === 0) rdV(sb, uo); else if (uw === 5) uo.i += 4; else if (uw === 1) uo.i += 8;
+                    if (uw === 2) {
+                      const ul = rdV(sb, uo), rawB = sb.slice(uo.i, uo.i + ul); uo.i += ul;
+                      if (uf === 2) ln = new TextDecoder().decode(rawB);
+                      else if (uf === 3) sn = new TextDecoder().decode(rawB);
+                      else if (uf === 8 && ul === 32) pk = btoa(String.fromCharCode(...rawB));
+                    } else if (uw === 0) {
+                      const uv = rdV(sb, uo);
+                      if (uf === 5) hw = uv;
+                      else if (uf === 7) rl = uv;
+                    } else if (uw === 5) uo.i += 4; else if (uw === 1) uo.i += 8;
                   }
                 } else if (sf === 3) {
                   let po = { i: 0 };
@@ -63,7 +78,7 @@
                 }
               } else if (sw === 5) so.i += 4; else if (sw === 1) so.i += 8;
             }
-            if (num) out.push({ id: "!" + (num >>> 0).toString(16).padStart(8, "0"), sn, ln, lat, lon });
+            if (num) out.push({ id: "!" + (num >>> 0).toString(16).padStart(8, "0"), sn, ln, lat, lon, rl, hw, pk });
           }
         } else if (w === 0) rdV(u8, o); else if (w === 5) o.i += 4; else if (w === 1) o.i += 8; else break;
       }
@@ -96,6 +111,34 @@
         st.className = "err";
         st.innerText = "Блокировка браузера (CORS). Откройте через локальный сервер (http://localhost:8090) или залейте файл в LittleFS платы.";
       }
+    }
+
+    function saveNodesJson() {
+      const list = Object.values(cache);
+      if (!list.length) {
+        alert("Список узлов пуст. Нажмите «Обновить базу».");
+        return;
+      }
+      const jsonText = JSON.stringify(list, null, 2);
+      const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
+      const ip = (document.getElementById("ip_in").value.trim() || "nodes").replace(/\./g, "_");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `nodedb_${ip}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(a.href);
+    }
+
+    function clearCache() {
+      if (!confirm("Очистить сохранённый кэш узлов?")) return;
+      Object.keys(cache).forEach(k => delete cache[k]);
+      localStorage.removeItem("mesh_direct_nodes");
+      render();
+      const st = document.getElementById("status");
+      st.className = "";
+      st.innerText = "Кэш очищен. Готов к опросу...";
     }
   </script>
 </body>
