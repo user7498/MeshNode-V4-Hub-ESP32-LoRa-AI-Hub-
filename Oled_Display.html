@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>OLED 128×64 — Все слайды + 14 вариантов Джарвиса</title>
+<style>
+  body { background:#0f172a; color:#e2e8f0; font-family:monospace; padding:14px; }
+  h3 { color:#38bdf8; margin:14px 0 8px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(265px,1fr)); gap:10px; }
+  .box { background:#1e293b; border:1px solid #334155; border-radius:7px; padding:9px; }
+  .box b { color:#7dd3fc; display:block; margin-bottom:5px; font-size:12px; }
+  canvas { width:256px; height:128px; image-rendering:pixelated; background:#000; border:1px solid #38bdf8; display:block; }
+</style>
+</head>
+<body>
+<h3>Часть 1. Все 14 вариантов слайда Джарвиса (Облачко SLIDE_STATUS)</h3>
+<div class="grid" id="g_jarvis"></div>
+
+<h3>Часть 2. Все остальные 18 слайдов станции</h3>
+<div class="grid" id="g_main"></div>
+
+<script>
+const jarvisList = [
+  { name:'J1. Фраза пользователя (roll=0)', l1:'Я В НОРМЕ', l2:'', ico:'none' },
+  { name:'J2. Станция в норме (roll=1 ОК)', l1:'Я в норме', l2:'Станция ОК', ico:'globe' },
+  { name:'J3. Станция сбой (roll=1 ERR)', l1:'Я не в норме', l2:'Есть сбой узла', ico:'cross' },
+  { name:'J4. ПК и ИИ в норме (roll=2 ОК)', l1:'Мы в норме', l2:'ПК и ИИ на связи', ico:'pc' },
+  { name:'J5. Нет связи с ИИ (roll=2 ERR)', l1:'Мы не в норме', l2:'Нет связи с ИИ', ico:'ai' },
+  { name:'J6. Новое сообщение (roll=3)', l1:'Новое сообщение', l2:'LoRa / MQTT чат', ico:'mail' },
+  { name:'J7. Таймер активен (roll=4)', l1:'Таймер активен', l2:'04:59', ico:'timer' },
+  { name:'J8. Будильник (roll=5)', l1:'Будильник', l2:'07:30', ico:'alarm' },
+  { name:'J9. Тренд давления (roll=6)', l1:'Давление', l2:'поднялось ▲', ico:'meteo' },
+  { name:'J10. Диагн. Сеть Wi-Fi/BLE (diag=0)', l1:'Сеть Wi-Fi', l2:'В норме', ico:'wifi', dots:true },
+  { name:'J11. Диагн. Модуль GPS (diag=1)', l1:'Модуль GPS', l2:'В норме', ico:'gps', dots:true },
+  { name:'J12. Диагн. Время NTP (diag=2)', l1:'Время NTP', l2:'В норме', ico:'globe', dots:true },
+  { name:'J13. Диагн. Радио LoRa (diag=3)', l1:'Радио LoRa', l2:'В норме', ico:'lora', dots:true },
+  { name:'J14. Диагн. MQTT / ИИ (diag=4..7)', l1:'Брокер MQTT', l2:'В норме', ico:'mqtt', dots:true }
+];
+
+const mainList = [
+  { id:'face', name:'1. Маскот (Глаза)' },
+  { id:'clock', name:'2. Крупные часы + Дата' },
+  { id:'aclock', name:'3. Аналоговые часы' },
+  { id:'ntp', name:'4. NTP-часы (GPS/NET)' },
+  { id:'wifi', name:'5. Сеть (Wi-Fi STA)' },
+  { id:'ble', name:'6. Сеть (BLE Пульт)' },
+  { id:'bat', name:'7. Батарея (СЕТЬ/АКБ)' },
+  { id:'nodes', name:'8. Список Нод (4×2)' },
+  { id:'lora_i', name:'9. LoRa Статус' },
+  { id:'home', name:'10. Погода: Дом (I2C)' },
+  { id:'ext', name:'11. Погода: Внеш. I2C' },
+  { id:'net', name:'12. Погода: Сеть+Ресурс' },
+  { id:'lora_w', name:'13. Погода: Нода LoRa' },
+  { id:'mtx', name:'14. Матрица 3×4' },
+  { id:'map', name:'15. Карта местности' },
+  { id:'radar', name:'16. Радар поиска' },
+  { id:'chat', name:'17. Чат LoRa/MQTT' },
+  { id:'cal', name:'18. Календарь / Лаунчер' }
+];
+
+const gj = document.getElementById('g_jarvis');
+jarvisList.forEach(j => {
+  const d = document.createElement('div'); d.className = 'box';
+  d.innerHTML = `<b>${j.name}</b><canvas width="128" height="64"></canvas>`;
+  gj.appendChild(d);
+  const c = d.querySelector('canvas').getContext('2d');
+  c.fillStyle = '#000'; c.fillRect(0, 0, 128, 64);
+  c.fillStyle = '#fff'; c.strokeStyle = '#fff'; c.font = '9px monospace';
+  c.strokeRect(2, 1, 124, 43);
+  c.fillStyle = '#000'; c.fillRect(94, 43, 9, 2); c.fillStyle = '#fff';
+  c.beginPath(); c.moveTo(94,44); c.lineTo(98,49); c.lineTo(102,44); c.stroke();
+  c.fillRect(36, 52, 7, 8); c.fillRect(47, 52, 7, 8);
+  c.fillText('Джарвис', 84, 61);
+  if (j.ico !== 'none') c.strokeRect(10, 5, 13, 13);
+  if (!j.l2) {
+    c.fillText('21:38 ' + j.l1, 20, 27);
+  } else {
+    c.fillText(j.l1, 27, 15);
+    if (j.dots) for (let k=0; k<5; k++) { c.beginPath(); c.arc(32+k*15, 24, 2, 0, 6.28); c.fill(); }
+    c.fillText('21:38 ' + j.l2, 14, 38);
+  }
+});
+
+const gm = document.getElementById('g_main');
+mainList.forEach(s => {
+  const d = document.createElement('div'); d.className = 'box';
+  d.innerHTML = `<b>${s.name}</b><canvas width="128" height="64"></canvas>`;
+  gm.appendChild(d);
+  const c = d.querySelector('canvas').getContext('2d');
+  c.fillStyle = '#000'; c.fillRect(0, 0, 128, 64);
+  c.fillStyle = '#fff'; c.strokeStyle = '#fff'; c.font = '9px monospace';
+  const drawBar = () => { c.fillRect(111, 0, 1, 64); [4,15,26,37,48,58].forEach(y => c.strokeRect(114, y - 3, 10, 7)); };
+  const drawHdr = (title, fullW=false) => {
+    const mx = fullW ? 127 : 108, tm = '|21:38', tw = c.measureText(tm).width;
+    c.fillText(title, 1, 10); c.fillStyle = '#000'; c.fillRect(mx - tw - 1, 0, tw + 2, 12);
+    c.fillStyle = '#fff'; c.fillText(tm, mx - tw, 10); c.fillRect(0, 13, mx, 1); if (!fullW) drawBar();
+  };
+  if (s.id === 'face') { c.fillRect(23, 19, 30, 26); c.fillRect(75, 19, 30, 26); }
+  else if (s.id === 'clock') { c.font = 'bold 22px monospace'; c.fillText('21 : 38', 20, 36); c.font = '9px monospace'; c.fillText('23.12.2026 | СР', 24, 57); }
+  else if (s.id === 'aclock') { c.beginPath(); c.arc(64, 32, 29, 0, 6.28); c.stroke(); c.beginPath(); c.moveTo(64,32); c.lineTo(52,20); c.moveTo(64,32); c.lineTo(82,22); c.stroke(); c.strokeRect(2, 28, 28, 9); c.fillText('ДЕК', 6, 35); c.strokeRect(98, 28, 28, 9); c.fillText('23|СР', 100, 35); }
+  else if (s.id === 'ntp') { c.fillText('21:38:12 ► GPS', 4, 18); c.fillRect(0, 24, 108, 1); c.fillText('4.18V | USB:ON', 4, 37); c.fillRect(0, 43, 108, 1); c.fillText('21:38:12   NTP', 4, 57); drawBar(); }
+  else if (s.id === 'wifi') { drawHdr('WI-FI: ПОДКЛ.'); c.fillText('IP:192.168.88.10', 1, 26); c.fillText('RSSI:-54   01:47ч', 1, 41); c.fillText('STA:Router | GW:...', 1, 57); }
+  else if (s.id === 'ble') { drawHdr('BLE: ПОДКЛ.'); c.fillText('Mesh_684c', 1, 26); c.fillText('RSSI:-48   00:12с', 1, 41); c.fillText('MAC:A3:5A:68:4C:..', 1, 57); }
+  else if (s.id === 'bat') { drawHdr('СЕТЬ 100%'); c.strokeRect(2, 20, 22, 11); c.fillRect(4, 22, 18, 7); c.font = 'bold 11px monospace'; c.fillText('100% 4.18V', 30, 30); c.font = '9px monospace'; c.fillText('На питании: 02:15ч', 1, 46); c.fillText('Sol:0% Ext:--', 1, 58); }
+  else if (s.id === 'nodes') { drawHdr('НОДЫ'); c.fillRect(54, 14, 1, 50); c.fillText('Mi74 <1м', 1, 25); c.fillText('6a90  2м', 1, 37); c.fillText('4590  1м', 57, 25); c.fillText('93f5  5м', 57, 37); }
+  else if (s.id === 'lora_i') { drawHdr('LoRa'); c.fillText('@4/12   CLIENT', 1, 23); c.fillText('869.075 (S0/H7)', 1, 45); c.strokeRect(1, 52, 82, 8); c.fillRect(2, 53, 14, 6); c.fillText('12%', 87, 59); }
+  else if (s.id === 'home') { drawHdr('Погода: (дом)'); c.font = 'bold 14px monospace'; c.fillText('+23.4°C', 1, 36); c.font = '9px monospace'; c.fillText('H:42% 748мм', 1, 57); }
+  else if (s.id === 'ext') { drawHdr('Погода: Улица'); c.font = 'bold 14px monospace'; c.fillText('-9.1°C', 1, 36); c.font = '9px monospace'; c.fillText('H:81% 730мм', 1, 57); c.fillText('<1м', 88, 35); }
+  else if (s.id === 'net') { drawHdr('Погода: Златоуст O'); c.font = 'bold 14px monospace'; c.fillText('-8.3°C', 1, 36); c.font = '9px monospace'; c.fillText('H:83% 729мм Ю5м/с', 1, 57); }
+  else if (s.id === 'lora_w') { drawHdr('Погода: Mi74'); c.font = 'bold 14px monospace'; c.fillText('-7.8°C', 1, 36); c.font = '9px monospace'; c.fillText('H:79% АКБ:94%', 1, 57); c.fillText('2м', 92, 35); }
+  else if (s.id === 'mtx') { drawHdr('СИСТЕМА: ОК', true); for (let r=0; r<3; r++) for (let col=0; col<4; col++) { if ((r+col)%2===0) c.fillRect(14+col*28, 16+r*16, 15, 14); else c.strokeRect(14+col*28, 16+r*16, 15, 14); } }
+  else if (s.id === 'map') { c.fillText('GPS:55.1711|59.6508', 1, 8); c.strokeRect(0, 10, 128, 44); c.beginPath(); c.moveTo(60,32); c.lineTo(68,32); c.moveTo(64,28); c.lineTo(64,36); c.stroke(); c.fillText('КАРТА 500м', 1, 63); c.fillText('|21:38', 92, 63); }
+  else if (s.id === 'radar') { c.beginPath(); c.arc(64, 32, 28, 0, 6.28); c.arc(64, 32, 14, 0, 6.28); c.stroke(); c.fillRect(76, 20, 4, 4); c.fillText('Mi74', 82, 24); c.fillText('21:38', 1, 63); c.fillText('1км', 108, 63); }
+  else if (s.id === 'chat') { drawHdr('ЧАТ'); c.fillText('21:37 Mi74:', 1, 28); c.fillText('Привет в эфире!', 1, 45); }
+  else if (s.id === 'cal') { drawHdr('ДЕКАБРЬ 2026', true); for (let r=0; r<3; r++) for (let col=0; col<3; col++) c.strokeRect(4+col*41, 16+r*16, 38, 14); c.fillText('2.4G', 12, 26); c.fillText('TMR', 55, 26); c.fillText('ALM', 96, 26); }
+});
+</script>
+</body>
+</html>
