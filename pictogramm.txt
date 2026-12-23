@@ -1,0 +1,17 @@
+
+Итоговая таблица всех 12 ролей Meshtastic (0..11):
+
+
+Код	Роль    	Буквы в столбце		Пиктограмма в «Примечание»
+0	CLIENT    		CL	        	     (пусто)
+1	CLIENT_MUTE		CM				🙊
+2	ROUTER			RTR				📶
+3	ROUTER_LATE		RTL				🔄
+4	REPEATER		REP				📣
+5	TRACKER			TRK				🧭
+6	SENSOR			SENS				🌡
+7	TAK			TAK				🗺
+8	CLIENT_HIDDEN		HID				👻
+9	LOST_AND_FOUND		LOST				🆘
+10	TAK_TRACKER		TRK-T				🪐
+11	ROUTER_CLIENT		RTC				🔂
