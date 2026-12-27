@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>OLED 128x64 — Тест слайда NTP (Шапка + Кинотитры + RTC DS3231)</title>
+<style>
+  body { background: #0f172a; color: #e2e8f0; font-family: monospace; display: flex; flex-direction: column; align-items: center; padding: 18px; margin: 0; }
+  .oled-wrap { background: #020617; border: 3px solid #334155; border-radius: 10px; padding: 12px; }
+  canvas { width: 512px; height: 256px; image-rendering: pixelated; background: #000; display: block; }
+  .ctrls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; background: #1e293b; padding: 10px; border-radius: 8px; }
+  button { background: #0284c7; color: #fff; border: none; padding: 7px 14px; border-radius: 5px; cursor: pointer; font-weight: bold; }
+  button.sec { background: #334155; } button.ok { background: #059669; }
+</style>
+</head>
+<body>
+<div class="oled-wrap"><canvas id="cv" width="128" height="64"></canvas></div>
+<div id="info" style="margin-top:8px;color:#4ade80;font-size:13px;">Режим: 5 источников (DS3231 RTC подключен) — замкнутые титры вверх под шапкой</div>
+<div class="ctrls">
+  <button class="ok" id="btn_rtc" onclick="hasRtc=!hasRtc; updLbl();">DS3231 (RTC): ВКЛ</button>
+  <button class="sec" onclick="actIdx=(actIdx+1)%(hasRtc?5:4);">Сменить активный источник ▸</button>
+  <button class="sec" onclick="paused=!paused;">⏸ Пауза / Старт</button>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d'), W = 128, H = 64;
+const off = document.createElement('canvas'); off.width = W; off.height = H;
+const g = off.getContext('2d');
+
+let hasRtc = true, actIdx = 1, paused = false, scrollPx = 0, lastTs = performance.now();
+
+function updLbl() {
+  document.getElementById('btn_rtc').innerText = 'DS3231 (RTC): ' + (hasRtc ? 'ВКЛ' : 'ВЫКЛ');
+  document.getElementById('info').innerText = hasRtc
+    ? 'Режим: 5 источников (DS3231 RTC подключен) — замкнутые титры вверх под шапкой'
+    : 'Режим: 4 источника (без DS3231) — замкнутые титры вверх под шапкой';
+}
+
+function fmtNow(offsetSec) {
+  const d = new Date(Date.now() + offsetSec * 1000);
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0');
+}
+
+function fmtHdrHM() {
+  const d = new Date();
+  const sep = (Math.floor(Date.now() / 500) % 2 === 0) ? ':' : ' ';
+  return '|' + String(d.getHours()).padStart(2, '0') + sep + String(d.getMinutes()).padStart(2, '0');
+}
+
+function render(ts) {
+  const dt = (ts - lastTs) / 1000; lastTs = ts;
+  const items = hasRtc
+    ? new Array(
+        { nm: 'GPS',  tm: '--:--:--' },
+        { nm: 'LoRa', tm: fmtNow(0) },
+        { nm: 'NTP',  tm: fmtNow(0) },
+        { nm: 'RTC',  tm: fmtNow(0) },
+        { nm: 'Я',    tm: fmtNow(-1) }
+      )
+    : new Array(
+        { nm: 'GPS',  tm: '--:--:--' },
+        { nm: 'LoRa', tm: fmtNow(0) },
+        { nm: 'NTP',  tm: fmtNow(0) },
+        { nm: 'Я',    tm: fmtNow(-1) }
+      );
+
+  const areaTop = 15; // начало окна титров под шапкой
+  const areaH = H - areaTop; // 49 px (вмещает 3 строки по 16 px, поэтому 4 и 5 строк крутятся замкнуто!)
+  const rowH = 16;
+  const totH = items.length * rowH;
+
+  if (!paused && totH > areaH) {
+    scrollPx = (scrollPx + dt * 11.0) % totH;
+  } else if (totH <= areaH) {
+    scrollPx = 0;
+  }
+
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = '#fff';
+  g.font = 'bold 11px monospace';
+
+  // Область кинотитров под шапкой (с обрезкой строго по y = 15..63)
+  g.save();
+  g.beginPath();
+  g.rect(0, areaTop, 109, areaH);
+  g.clip();
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < items.length; i++) {
+      const yTop = Math.round(areaTop + pass * totH + i * rowH - scrollPx);
+      if (yTop > H || yTop + rowH < areaTop) continue;
+      const yBase = yTop + 12;
+
+      // Название источника слева
+      g.fillText(items[i].nm, 1, yBase);
+
+      // Треугольник активного источника через 2 пробела (~12 px)
+      if (i === (actIdx % items.length)) {
+        const nmW = g.measureText(items[i].nm).width;
+        const tx = Math.round(1 + nmW + 12);
+        const ty = yBase - 4;
+        g.beginPath();
+        g.moveTo(tx, ty - 4);
+        g.lineTo(tx, ty + 4);
+        g.lineTo(tx + 5, ty);
+        g.closePath();
+        g.fill();
+      }
+
+      // Время прижато вправо к разделителю статус-бара (x = 107)
+      const tmW = g.measureText(items[i].tm).width;
+      g.fillText(items[i].tm, Math.round(107 - tmW), yBase);
+
+      // Тонкий разделитель строк
+      g.fillRect(0, yTop + rowH - 1, 108, 1);
+    }
+  }
+  g.restore();
+
+  // Штатная верхняя шапка слайда (как на всех слайдах: слева NTP, справа |ЧЧ:ММ, черта на y=13)
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, 110, 14);
+  g.fillStyle = '#fff';
+  g.fillText('NTP', 1, 11);
+  const hdrTm = fmtHdrHM();
+  g.fillText(hdrTm, Math.round(108 - g.measureText(hdrTm).width), 11);
+  g.fillRect(0, 13, 108, 1);
+
+  // Правый статус-бар
+  g.fillRect(111, 0, 1, 64);
+  g.strokeStyle = '#fff';
+  for (let k = 0; k < 5; k++) g.strokeRect(114.5, 12.5 + k * 10, 11, 7);
+
+  // Вывод 1-бит OLED
+  const src = g.getImageData(0, 0, W, H).data;
+  const dst = ctx.createImageData(W, H);
+  for (let i = 0; i < W * H; i++) {
+    const v = src[i * 4] > 110 ? 255 : 0;
+    dst.data[i * 4] = v; dst.data[i * 4 + 1] = v; dst.data[i * 4 + 2] = v; dst.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(dst, 0, 0);
+  requestAnimationFrame(render);
+}
+requestAnimationFrame(render);
+</script>
+</body>
+</html>

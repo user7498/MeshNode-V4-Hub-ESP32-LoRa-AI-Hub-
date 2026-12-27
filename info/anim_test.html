@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>OLED 128x64 — Тест анимации Экватор и Глобус</title>
+<style>
+  body { background: #0f172a; color: #e2e8f0; font-family: monospace; display: flex; flex-direction: column; align-items: center; padding: 18px; margin: 0; }
+  h3 { color: #38bdf8; margin: 0 0 10px 0; }
+  .oled-wrap { background: #020617; border: 3px solid #334155; border-radius: 10px; padding: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.6); }
+  canvas { width: 512px; height: 256px; image-rendering: pixelated; background: #000; display: block; border: 1px solid #1e293b; }
+  .ctrls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; background: #1e293b; padding: 10px 14px; border-radius: 8px; border: 1px solid #334155; }
+  button { background: #0284c7; color: #fff; border: none; padding: 7px 14px; border-radius: 5px; cursor: pointer; font-weight: bold; font-family: inherit; }
+  button.sec { background: #334155; } button.ok { background: #059669; }
+  input[type="range"] { width: 240px; accent-color: #38bdf8; }
+  .phase-lbl { margin-top: 8px; color: #4ade80; font-size: 13px; }
+</style>
+</head>
+<body>
+<h3>Тест анимации OLED 128×64: Экватор и Глобус (4 фазы)</h3>
+<div class="oled-wrap"><canvas id="cv" width="128" height="64"></canvas></div>
+<div class="phase-lbl" id="ph_info">Фаза 1: Схлопывание глаз в экватор</div>
+<div class="ctrls">
+  <button class="ok" onclick="playAnim(false)">▶ Вход (Глаза → NTP)</button>
+  <button onclick="playAnim(true)">◀ Выход (NTP → Глаза)</button>
+  <button class="sec" onclick="playing=false">⏸ Пауза</button>
+  <span style="font-size:12px;">Фаза:</span>
+  <input type="range" id="rng" min="0" max="1000" value="0" oninput="playing=false; rawP=this.value/1000; renderFrame(rawP);">
+  <span id="pct_txt" style="width:45px;">0%</span>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const W = 128, H = 64;
+const fb = new Uint8Array(W * H);      // Рабочий 1-битный кадровый буфер
+const ntpSnap = new Uint8Array(W * H); // Снимок готового слайда NTP
+
+function pset(buf, x, y, v = 1) {
+  x = Math.round(x); y = Math.round(y);
+  if (x >= 0 && x < W && y >= 0 && y < H) buf[y * W + x] = v ? 1 : 0;
+}
+function hline(buf, x0, x1, y, v = 1) {
+  if (x0 > x1) [x0, x1] = [x1, x0];
+  for (let x = Math.round(x0); x <= Math.round(x1); x++) pset(buf, x, y, v);
+}
+function vline(buf, x, y0, y1, v = 1) {
+  if (y0 > y1) [y0, y1] = [y1, y0];
+  for (let y = Math.round(y0); y <= Math.round(y1); y++) pset(buf, x, y, v);
+}
+function rbox(buf, x, y, w, h, r) {
+  for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
+    let ok = true;
+    if (dx < r && dy < r && (dx - r) ** 2 + (dy - r) ** 2 > r * r) ok = false;
+    if (dx >= w - r && dy < r && (dx - (w - 1 - r)) ** 2 + (dy - r) ** 2 > r * r) ok = false;
+    if (dx < r && dy >= h - r && (dx - r) ** 2 + (dy - (h - 1 - r)) ** 2 > r * r) ok = false;
+    if (dx >= w - r && dy >= h - r && (dx - (w - 1 - r)) ** 2 + (dy - (h - 1 - r)) ** 2 > r * r) ok = false;
+    if (ok) pset(buf, x + dx, y + dy, 1);
+  }
+}
+
+// Запекаем эталонный слайд NTP (часы GPS / LoRa / питание / статус-бар)
+(function buildNtpSnap() {
+  const off = document.createElement('canvas'); off.width = W; off.height = H;
+  const g = off.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#fff'; g.font = 'bold 11px monospace';
+  g.fillText('04:23:18  GPS', 2, 18);
+  g.fillRect(0, 24, 108, 1);
+  g.font = '9px monospace';
+  g.fillText('4.18V | USB:ON | Sol', 2, 36);
+  g.fillRect(0, 43, 108, 1);
+  g.font = 'bold 11px monospace';
+  g.fillText('04:23:18  NTP', 2, 57);
+  g.fillRect(111, 0, 1, 64);
+  for (let i = 0; i < 5; i++) g.strokeRect(114, 12 + i * 10, 12, 8);
+  const id = g.getImageData(0, 0, W, H).data;
+  for (let i = 0; i < W * H; i++) ntpSnap[i] = id[i * 4] > 100 ? 1 : 0;
+})();
+function drawGlobeWireframe(buf, R, rotAngle, dotMaskThr, showMeridians) {
+  const cx = 64, cy = 32;
+  const keepPx = (x, y) => {
+    if (dotMaskThr <= 0) return true;
+    const h = ((x * 73 + y * 151 + (x ^ y) * 29) & 255);
+    return h >= dotMaskThr;
+  };
+  // Внешний контур глобуса (окружность радиуса R)
+  for (let a = 0; a < 360; a++) {
+    const rad = a * Math.PI / 180;
+    const x = Math.round(cx + Math.cos(rad) * R);
+    const y = Math.round(cy + Math.sin(rad) * R);
+    if (keepPx(x, y)) pset(buf, x, y, 1);
+  }
+  // Линия экватора строго внутри ширины глобуса (cx - R .. cx + R)
+  for (let x = cx - R; x <= cx + R; x++) {
+    if (keepPx(x, cy)) pset(buf, x, cy, 1);
+  }
+  // Две параллели (±35°)
+  for (const latDeg of [-35, 35]) {
+    const lr = latDeg * Math.PI / 180;
+    const py = Math.round(cy + Math.sin(lr) * R);
+    const pxHalf = Math.round(Math.cos(lr) * R);
+    for (let x = cx - pxHalf; x <= cx + pxHalf; x++) {
+      if (keepPx(x, py)) pset(buf, x, py, 1);
+    }
+  }
+  // Вращающиеся меридианы (докручиваются строго до края контура)
+  if (showMeridians) {
+    for (let m = 0; m < 4; m++) {
+      const ang = rotAngle + m * (Math.PI / 4);
+      const rx = Math.cos(ang) * R;
+      for (let t = -90; t <= 90; t += 2) {
+        const tr = t * Math.PI / 180;
+        const x = Math.round(cx + Math.cos(tr) * rx);
+        const y = Math.round(cy + Math.sin(tr) * R);
+        pset(buf, x, y, 1);
+      }
+    }
+  }
+}
+
+function renderFrame(rawP) {
+  fb.fill(0);
+  const p = isOutDir ? (1.0 - rawP) : rawP;
+  const lbl = document.getElementById('ph_info');
+  document.getElementById('pct_txt').innerText = Math.round(rawP * 100) + '%';
+  document.getElementById('rng').value = Math.round(rawP * 1000);
+
+  if (p < 0.20) {
+    // ФАЗА 1 (0..20%): Глаза без зрачков схлопываются и смыкаются от края до края (0..127)
+    const t = p / 0.20;
+    lbl.innerText = 'Фаза 1: Схлопывание глаз в линию и смыкание от края до края';
+    if (t < 0.45) {
+      const st = t / 0.45;
+      const h = Math.max(1, Math.round(26 * (1 - st)));
+      const r = Math.min(6, Math.floor(h / 2));
+      rbox(fb, 23, 32 - Math.floor(h / 2), 30, h, r);
+      rbox(fb, 75, 32 - Math.floor(h / 2), 30, h, r);
+    } else {
+      const st = (t - 0.45) / 0.55;
+      const lx0 = Math.round(23 * (1 - st)), lx1 = Math.round(53 + 11 * st);
+      const rx0 = Math.round(75 - 11 * st), rx1 = Math.round(105 + 22 * st);
+      hline(fb, lx0, lx1, 32, 1);
+      hline(fb, rx0, rx1, 32, 1);
+    }
+  } else if (p < 0.45) {
+    // ФАЗА 2 (20..45%): Отдаление камеры, экватор сжимается вместе с глобусом (R: 64 -> 30)
+    const t = (p - 0.20) / 0.25;
+    lbl.innerText = 'Фаза 2: Отдаление камеры — экватор сжимается внутрь глобуса (R=30)';
+    const R = Math.round(64 - 34 * (t * t * (3 - 2 * t)));
+    const rot = t * Math.PI * 1.5;
+    drawGlobeWireframe(fb, R, rot, 0, true);
+  } else if (p < 0.78) {
+    // ФАЗА 3 (45..78%): Вращение докручивает меридианы до края контура + контур начинает точечно гаснуть
+    const t = (p - 0.45) / 0.33;
+    lbl.innerText = 'Фаза 3: Вращение до края контура + старт точечного гашения глобуса';
+    // Угол подогнан так, чтобы при t=1.0 (rot = 3.5*PI) меридианы встали строго на края контура!
+    const rot = Math.PI * 1.5 + t * Math.PI * 2.0;
+    const sweepX = Math.round(64 + Math.sin(rot) * 64);
+    const fillProg = Math.min(1, t * 1.05);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if (!ntpSnap[y * W + x]) continue;
+        const hash = ((x * 53 + y * 97) & 255) / 255;
+        const wave = Math.abs(x - sweepX) < 18 ? 0.22 : 0;
+        if (hash < fillProg * 0.72 + wave) pset(fb, x, y, 1);
+      }
+    }
+    // Уже со второй половины Фазы 3 контур начинает точечно гаснуть (dotThr: 0 -> 140)
+    const earlyFade = (t > 0.45) ? Math.round(((t - 0.45) / 0.55) * 140) : 0;
+    drawGlobeWireframe(fb, 30, rot, earlyFade, true);
+  } else {
+    // ФАЗА 4 (78..100%): Финальное точечное догасание контура глобуса и проявление остатков слайда NTP
+    const t = (p - 0.78) / 0.22;
+    lbl.innerText = 'Фаза 4: Финальное точечное растворение контура и проявление NTP';
+    const dotThr = 140 + Math.round(t * 116);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if (!ntpSnap[y * W + x]) continue;
+        const h = ((x * 53 + y * 97) & 255);
+        if (h < 184 + Math.round(t * 72)) pset(fb, x, y, 1);
+      }
+    }
+    drawGlobeWireframe(fb, 30, Math.PI * 3.5, dotThr, false);
+  }
+
+  const img = ctx.createImageData(W, H);
+  for (let i = 0; i < W * H; i++) {
+    const v = fb[i] ? 255 : 0;
+    img.data[i * 4] = v; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+let playing = false, isOutDir = false, rawP = 0, lastTs = 0;
+function playAnim(out) { isOutDir = out; rawP = 0; playing = true; lastTs = performance.now(); requestAnimationFrame(loop); }
+function loop(ts) {
+  if (!playing) return;
+  const dt = (ts - lastTs) / 1000; lastTs = ts;
+  rawP += dt / 2.2; // длительность 2.2 сек как на экране
+  if (rawP >= 1) { rawP = 1; playing = false; }
+  renderFrame(rawP);
+  if (playing) requestAnimationFrame(loop);
+}
+renderFrame(0);
+</script>
+</body>
+</html>

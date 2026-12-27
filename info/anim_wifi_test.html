@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>OLED 128x64 — Тест анимации Wi-Fi (Буква W + бегущие волны)</title>
+<style>
+  body { background: #0f172a; color: #e2e8f0; font-family: monospace; display: flex; flex-direction: column; align-items: center; padding: 18px; margin: 0; }
+  h3 { color: #38bdf8; margin: 0 0 10px 0; }
+  .oled-wrap { background: #020617; border: 3px solid #334155; border-radius: 10px; padding: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.6); }
+  canvas { width: 512px; height: 256px; image-rendering: pixelated; background: #000; display: block; border: 1px solid #1e293b; }
+  .ctrls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; background: #1e293b; padding: 10px 14px; border-radius: 8px; border: 1px solid #334155; }
+  button { background: #0284c7; color: #fff; border: none; padding: 7px 14px; border-radius: 5px; cursor: pointer; font-weight: bold; font-family: inherit; }
+  button.sec { background: #334155; } button.ok { background: #059669; }
+  input[type="range"] { width: 240px; accent-color: #38bdf8; }
+  .phase-lbl { margin-top: 8px; color: #4ade80; font-size: 13px; }
+</style>
+</head>
+<body>
+<h3>Тест анимации OLED 128×64: Wi-Fi (Буква W + бегущие волны)</h3>
+<div class="oled-wrap"><canvas id="cv" width="128" height="64"></canvas></div>
+<div class="phase-lbl" id="ph_info">Фаза 1: Целые глаза -> вертикальное деление пополам</div>
+<div class="ctrls">
+  <button class="ok" onclick="playAnim(false)">▶ Вход (Глаза → Wi-Fi)</button>
+  <button class="sec" onclick="playAnim(true)">◀ Выход (Wi-Fi → Глаза)</button>
+  <button class="sec" onclick="playing=false">⏸ Пауза</button>
+  <span style="font-size:12px;">Фаза:</span>
+  <input type="range" id="rng" min="0" max="1000" value="0" oninput="playing=false; rawP=this.value/1000; renderFrame(rawP);">
+  <span id="pct_txt" style="width:45px;">0%</span>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const W = 128, H = 64;
+const fb = new Uint8Array(W * H);
+const wifiSnap = new Uint8Array(W * H);
+
+function pset(buf, x, y, v = 1) {
+  x = Math.round(x); y = Math.round(y);
+  if (x >= 0 && x < W && y >= 0 && y < H) buf[y * W + x] = v ? 1 : 0;
+}
+function rbox(buf, x, y, w, h, r) {
+  for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
+    let ok = true;
+    if (dx < r && dy < r && (dx - r) ** 2 + (dy - r) ** 2 > r * r) ok = false;
+    if (dx >= w - r && dy < r && (dx - (w - 1 - r)) ** 2 + (dy - r) ** 2 > r * r) ok = false;
+    if (dx < r && dy >= h - r && (dx - r) ** 2 + (dy - (h - 1 - r)) ** 2 > r * r) ok = false;
+    if (dx >= w - r && dy >= h - r && (dx - (w - 1 - r)) ** 2 + (dy - (h - 1 - r)) ** 2 > r * r) ok = false;
+    if (ok) pset(buf, x + dx, y + dy, 1);
+  }
+}
+
+// Запекаем эталонный слайд SLIDE_WIFI
+(function buildWifiSnap() {
+  const off = document.createElement('canvas'); off.width = W; off.height = H;
+  const g = off.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#fff'; g.font = 'bold 10px monospace';
+  g.fillText('WI-FI: ПОДКЛ.', 1, 10); g.fillText('|12:49', 70, 10);
+  g.fillRect(0, 13, 108, 1);
+  g.font = '9px monospace';
+  g.fillText('IP:192.168.88.10', 1, 26);
+  g.fillText('RSSI:-54   14:20с', 1, 42);
+  g.fillText('STA:MikroTik_5G', 1, 58);
+  g.fillRect(111, 0, 1, 64);
+  for (let i = 0; i < 5; i++) g.strokeRect(114, 12 + i * 10, 12, 8);
+  const id = g.getImageData(0, 0, W, H).data;
+  for (let i = 0; i < W * H; i++) wifiSnap[i] = id[i * 4] > 100 ? 1 : 0;
+})();
+function drawRoundArcWave(buf, cx, cy, h, bend, isRight, dotThr) {
+  const dir = isRight ? 1 : -1;
+  const hh = Math.round(h / 2);
+  const steps = Math.max(12, hh * 3);
+  for (let i = 0; i <= steps; i++) {
+    const u = (i / steps) * 2 - 1;
+    const y = Math.round(cy + u * hh);
+    const x = Math.round(cx + dir * Math.sqrt(Math.max(0, 1 - u * u)) * bend);
+    for (let dx = 0; dx < 2; dx++) {
+      const px = x + dx;
+      if (dotThr <= 0 || (((px * 73 + y * 151 + (px ^ y) * 29) & 255) >= dotThr)) {
+        pset(buf, px, y, 1);
+      }
+    }
+  }
+}
+
+const glyphW = (function () {
+  const off = document.createElement('canvas'); off.width = 24; off.height = 26;
+  const g = off.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, 24, 26);
+  g.fillStyle = '#fff'; g.font = 'bold 22px monospace';
+  g.fillText('W', 5, 21);
+  const id = g.getImageData(0, 0, 24, 26).data;
+  const arr = new Uint8Array(24 * 26);
+  for (let i = 0; i < 24 * 26; i++) arr[i] = id[i * 4] > 100 ? 1 : 0;
+  return arr;
+})();
+
+function drawCenterW(buf, fadeOutThr) {
+  const x0 = 52, y0 = 19;
+  for (let y = 0; y < 26; y++) for (let x = 0; x < 24; x++) {
+    if (!glyphW[y * 24 + x]) continue;
+    const px = x0 + x, py = y0 + y;
+    if (fadeOutThr <= 0 || (((px * 61 + py * 131 + (px ^ py) * 19) & 255) >= fadeOutThr)) {
+      pset(buf, px, py, 1);
+    }
+  }
+}
+
+function renderFrame(rawP) {
+  fb.fill(0);
+  const p = isOutDir ? (1.0 - rawP) : rawP;
+  const lbl = document.getElementById('ph_info');
+  document.getElementById('pct_txt').innerText = Math.round(rawP * 100) + '%';
+  document.getElementById('rng').value = Math.round(rawP * 1000);
+
+  const wX_L = new Array(46, 36, 26, 16);
+  const wX_R = new Array(81, 91, 101, 111);
+  const wH   = new Array(14, 24, 36, 48);
+  const wB   = new Array(4, 5, 6, 7);
+
+  if (p < 0.22) {
+    const t = p / 0.22;
+    lbl.innerText = 'Фаза 1: Целые глаза -> вертикальное деление пополам';
+    if (t < 0.25) {
+      rbox(fb, 23, 19, 30, 26, 5);
+      rbox(fb, 75, 19, 30, 26, 5);
+    } else {
+      const st = (t - 0.25) / 0.75;
+      const gap = Math.max(1, Math.round(st * 4));
+      const halfW = Math.max(8, 15 - Math.floor(gap / 2));
+      rbox(fb, 23 - Math.floor(gap / 2), 19, halfW, 26, 3);
+      rbox(fb, 38 + Math.ceil(gap / 2), 19, halfW, 26, 3);
+      rbox(fb, 75 - Math.floor(gap / 2), 19, halfW, 26, 3);
+      rbox(fb, 90 + Math.ceil(gap / 2), 19, halfW, 26, 3);
+    }
+  } else if (p < 0.36) {
+    const t = (p - 0.22) / 0.14;
+    const e = t * t * (3 - 2 * t);
+    lbl.innerText = 'Фаза 2: Скругление в скобки, разъезд и проявление буквы W';
+    const xInnerL = 44 + (wX_L[0] - 44) * e;
+    const xOuterL = 29 + (wX_L[1] - 29) * e;
+    const xInnerR = 83 + (wX_R[0] - 83) * e;
+    const xOuterR = 98 + (wX_R[1] - 98) * e;
+
+    const hInner = 26 + (wH[0] - 26) * e;
+    const hOuter = 26 + (wH[1] - 26) * e;
+    const bInner = 2 + (wB[0] - 2) * e;
+    const bOuter = 2 + (wB[1] - 2) * e;
+
+    drawRoundArcWave(fb, xInnerL, 32, hInner, bInner, false, 0);
+    drawRoundArcWave(fb, xOuterL, 32, hOuter, bOuter, false, 0);
+    drawRoundArcWave(fb, xInnerR, 32, hInner, bInner, true, 0);
+    drawRoundArcWave(fb, xOuterR, 32, hOuter, bOuter, true, 0);
+
+    if (t > 0.55) {
+      const f3 = (t - 0.55) / 0.45;
+      const dot3 = Math.round((1 - f3) * 200);
+      drawRoundArcWave(fb, wX_L[2], 32, wH[2], wB[2], false, dot3);
+      drawRoundArcWave(fb, wX_R[2], 32, wH[2], wB[2], true, dot3);
+      drawCenterW(fb, dot3);
+    }
+  } else if (p < 0.86) {
+    const t = (p - 0.36) / 0.50;
+    const waveStep = Math.floor(t * 10);
+    const gapIdx = waveStep % 4;
+    lbl.innerText = 'Фаза 3: Буква W в центре + бегущая волна (такт ' + (waveStep + 1) + '/10)';
+
+    drawCenterW(fb, 0);
+    for (let w = 0; w < 4; w++) {
+      if (w === gapIdx) continue;
+      drawRoundArcWave(fb, wX_L[w], 32, wH[w], wB[w], false, 0);
+      drawRoundArcWave(fb, wX_R[w], 32, wH[w], wB[w], true, 0);
+    }
+  } else {
+    const t = (p - 0.86) / 0.14;
+    lbl.innerText = 'Фаза 4: Точечное растворение W + волн и проявление слайда WI-FI';
+    const fadeOut = Math.round(t * 256);
+
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (!wifiSnap[y * W + x]) continue;
+      const h = ((x * 53 + y * 97 + (x ^ y) * 29) & 255);
+      if (h < fadeOut) pset(fb, x, y, 1);
+    }
+
+    drawCenterW(fb, fadeOut);
+    for (let w = 0; w < 4; w++) {
+      drawRoundArcWave(fb, wX_L[w], 32, wH[w], wB[w], false, fadeOut);
+      drawRoundArcWave(fb, wX_R[w], 32, wH[w], wB[w], true, fadeOut);
+    }
+  }
+
+  const img = ctx.createImageData(W, H);
+  for (let i = 0; i < W * H; i++) {
+    const v = fb[i] ? 255 : 0;
+    img.data[i * 4] = v; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+let playing = false, isOutDir = false, rawP = 0, lastTs = 0;
+function playAnim(out) { isOutDir = out; rawP = 0; playing = true; lastTs = performance.now(); requestAnimationFrame(loop); }
+function loop(ts) {
+  if (!playing) return;
+  const dt = (ts - lastTs) / 1000; lastTs = ts;
+  rawP += dt / 3.2;
+  if (rawP >= 1) { rawP = 1; playing = false; }
+  renderFrame(rawP);
+  if (playing) requestAnimationFrame(loop);
+}
+renderFrame(0);
+</script>
+</body>
+</html>

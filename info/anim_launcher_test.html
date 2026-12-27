@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>OLED 128x64 — Тест анимации Лаунчер 3x3 (Строгие квадраты 1:1)</title>
+<style>
+  body { background: #0f172a; color: #e2e8f0; font-family: monospace; display: flex; flex-direction: column; align-items: center; padding: 18px; margin: 0; }
+  .oled-wrap { background: #020617; border: 3px solid #334155; border-radius: 10px; padding: 12px; }
+  canvas { width: 512px; height: 256px; image-rendering: pixelated; background: #000; display: block; }
+  .ctrls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; background: #1e293b; padding: 10px; border-radius: 8px; }
+  button { background: #0284c7; color: #fff; border: none; padding: 7px 14px; border-radius: 5px; cursor: pointer; font-weight: bold; }
+  button.sec { background: #334155; } button.ok { background: #059669; }
+  input[type="range"] { width: 220px; accent-color: #38bdf8; }
+</style>
+</head>
+<body>
+<div class="oled-wrap"><canvas id="cv" width="128" height="64"></canvas></div>
+<div id="ph_info" style="margin-top:8px;color:#4ade80;font-size:13px;">Фаза 1: Схлопывание глаз в ^ ^</div>
+<div class="ctrls">
+  <button class="ok" onclick="playAnim(false)">▶ Вход (Глаза → Лаунчер)</button>
+  <button class="sec" onclick="playAnim(true)">◀ Выход (Лаунчер → Глаза)</button>
+  <button class="sec" onclick="playing=false">⏸ Пауза</button>
+  <input type="range" id="rng" min="0" max="1000" value="0" oninput="playing=false; rawP=this.value/1000; renderFrame(rawP);">
+  <span id="pct_txt">0%</span>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d'), W = 128, H = 64;
+const fb = new Uint8Array(W * H), lncSnap = new Uint8Array(W * H);
+
+function pset(b, x, y, v = 1) { x = Math.round(x); y = Math.round(y); if (x >= 0 && x < W && y >= 0 && y < H) b[y * W + x] = v ? 1 : 0; }
+function dline(b, x0, y0, x1, y1, th = 1) {
+  x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
+  let dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1, dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1, err = dx + dy;
+  for (;;) {
+    for (let tx = 0; tx < th; tx++) for (let ty = 0; ty < th; ty++) pset(b, x0 + tx, y0 + ty, 1);
+    if (x0 === x1 && y0 === y1) break;
+    let e2 = 2 * err; if (e2 >= dy) { err += dy; x0 += sx; } if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+function rbox(b, x, y, w, h, r) {
+  for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
+    let ok = true;
+    if (dx < r && dy < r && (dx - r) ** 2 + (dy - r) ** 2 > r * r) ok = false;
+    if (dx >= w - r && dy < r && (dx - (w - 1 - r)) ** 2 + (dy - r) ** 2 > r * r) ok = false;
+    if (dx < r && dy >= h - r && (dx - r) ** 2 + (dy - (h - 1 - r)) ** 2 > r * r) ok = false;
+    if (dx >= w - r && dy >= h - r && (dx - (w - 1 - r)) ** 2 + (dy - (h - 1 - r)) ** 2 > r * r) ok = false;
+    if (ok) pset(b, x + dx, y + dy, 1);
+  }
+}
+
+// Строго равносторонний квадрат (halfSide = h, ang = угол поворота; 0 = горизонтально по верхнему/нижнему краям)
+function drawSquare1x1(b, cx, cy, h, ang) {
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const px = new Array(-h, h, h, -h), py = new Array(-h, -h, h, h);
+  const vx = new Array(4), vy = new Array(4);
+  for (let i = 0; i < 4; i++) {
+    vx[i] = Math.round(cx + px[i] * c - py[i] * s);
+    vy[i] = Math.round(cy + px[i] * s + py[i] * c);
+  }
+  for (let i = 0; i < 4; i++) {
+    let n = (i + 1) & 3;
+    dline(b, vx[i], vy[i], vx[n], vy[n], 1);
+  }
+}
+
+(function () {
+  const o = document.createElement('canvas'); o.width = W; o.height = H; const g = o.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.fillStyle = '#fff'; g.font = '9px monospace';
+  g.fillText('Радио:WiFi', 2, 10); g.fillText('|17:16', 92, 10); g.fillRect(0, 13, 128, 1);
+  const tags = new Array('2.4G', 'TMR', 'ALM', 'CLK', 'BRT', 'INV', 'A/P', 'AI', 'REL');
+  g.strokeStyle = '#fff'; g.font = '8px monospace';
+  for (let i = 0; i < 9; i++) {
+    let x = 1 + (i % 3) * 42, y = 16 + Math.floor(i / 3) * 16;
+    if (i === 0) { g.fillStyle = '#fff'; g.fillRect(x, y, 40, 14); g.fillStyle = '#000'; }
+    else { g.strokeRect(x + 0.5, y + 0.5, 39, 13); g.fillStyle = '#fff'; }
+    g.fillText(tags[i], x + 10, y + 10);
+  }
+  const d = g.getImageData(0, 0, W, H).data;
+  for (let i = 0; i < W * H; i++) lncSnap[i] = d[i * 4] > 100 ? 1 : 0;
+})();
+
+function renderFrame(rawP) {
+  fb.fill(0);
+  const p = isOutDir ? (1 - rawP) : rawP;
+  document.getElementById('pct_txt').innerText = Math.round(rawP * 100) + '%';
+  document.getElementById('rng').value = Math.round(rawP * 1000);
+
+  if (p < 0.22) {
+    let t = p / 0.22; document.getElementById('ph_info').innerText = 'Фаза 1: Схлопывание глаз в ^ ^';
+    let cy = Math.round(32 + 4 * t);
+    if (t < 0.35) {
+      let h = Math.max(2, Math.round(26 * (1 - t / 0.35)));
+      rbox(fb, 24, cy - Math.floor(h / 2), 28, h, 1); rbox(fb, 76, cy - Math.floor(h / 2), 28, h, 1);
+    } else {
+      let dy = Math.round(14 * ((t - 0.35) / 0.65));
+      dline(fb, 24, cy, 38, cy - dy, 2); dline(fb, 38, cy - dy, 52, cy, 2);
+      dline(fb, 76, cy, 90, cy - dy, 2); dline(fb, 90, cy - dy, 104, cy, 2);
+    }
+  } else if (p < 0.50) {
+    let t = (p - 0.22) / 0.28; document.getElementById('ph_info').innerText = 'Фаза 2: Сборка портала в центре';
+    if (t < 0.55) {
+      let st = t / 0.55, lx = Math.round(38 + 12 * st), rx = Math.round(90 - 12 * st);
+      dline(fb, lx - 14, 36, lx, 22, 2); dline(fb, lx, 22, lx + 14, 36, 2);
+      dline(fb, rx - 14, 36, rx, 22, 2); dline(fb, rx, 22, rx + 14, 36, 2);
+    } else {
+      let st = (t - 0.55) / 0.45;
+      let yTop = Math.round(36 - 18 * st), ySide = Math.round(22 + 10 * st), xBot = Math.round(36 + 28 * st), yBot = Math.round(36 + 10 * st);
+      dline(fb, 64, yTop, 50, ySide, 2); dline(fb, 50, ySide, xBot, yBot, 2);
+      dline(fb, 64, yTop, 78, ySide, 2); dline(fb, 78, ySide, 128 - xBot, yBot, 2);
+    }
+  } else {
+    // Фаза 3: Каждый квадрат (1:1) докручивается строго в горизонталь ровно на кромках экрана (y=0 и y=63, h=32),
+    // стоит 1 фрейм по границам экрана и на следующем фрейме проваливается за зрителя (h > 33.5)!
+    let t = (p - 0.50) / 0.50;
+    document.getElementById('ph_info').innerText = 'Фаза 3: Фиксация квадрата на краях y=0..63 и провал на следующем фрейме';
+
+    const initH = new Array(9.9, 7.0, 4.95, 3.5);
+    const initAng = new Array(Math.PI / 4, 0, Math.PI / 4, 0);
+
+    // На t=1.0 внутренний квадрат (3.5) доходит до h = 34.0 (проходит кромку 32.0 и уходит на следующем фрейме)
+    let zoom = Math.pow(34.0 / initH[3], t);
+
+    let inRatio = Math.min(1.0, Math.log(zoom) / Math.log(32.0 / initH[3]));
+    let inH = initH[3] * zoom;
+    let inAng = initAng[3] + inRatio * Math.PI * 2.0; // на h=32.0 угол строго 0° (горизонталь)
+
+    if (inH > 33.5) {
+      fb.set(lncSnap);
+    } else {
+      let ca = Math.cos(inAng), sa = Math.sin(inAng);
+      let visH = Math.min(32.0, inH);
+      let imgSc = Math.max(0.12, visH / 32.0);
+      let openFull = (inRatio > 0.85) ? ((inRatio - 0.85) / 0.15) : 0.0;
+      let clipHW = visH + (64.0 - visH) * openFull;
+      let clipHH = visH;
+
+      for (let y = 0; y < H; y++) {
+        let dy = y - 32;
+        for (let x = 0; x < W; x++) {
+          let dx = x - 64;
+          let rx = dx * ca + dy * sa;
+          let ry = -dx * sa + dy * ca;
+          if (Math.abs(rx) <= clipHW && Math.abs(ry) <= clipHH) {
+            let sx = Math.round(64 + dx / imgSc);
+            let sy = Math.round(32 + dy / imgSc);
+            if (sx >= 0 && sx < W && sy >= 0 && sy < H && lncSnap[sy * W + sx]) pset(fb, x, y, 1);
+          }
+        }
+      }
+
+      for (let i = 0; i < 4; i++) {
+        let curH = initH[i] * zoom;
+        if (curH > 33.5) continue; // Исчезает только на следующем фрейме ПОСЛЕ касания краёв y=0 и y=63!
+        let maxEdgeZoom = 32.0 / initH[i];
+        let rEdge = Math.min(1.0, Math.log(zoom) / Math.log(maxEdgeZoom));
+        let turns = (i % 2 === 0) ? 0.75 : 1.0;
+        let curAng = initAng[i] + rEdge * Math.PI * turns;
+        // На момент касания краёв (curH >= 31.8) фиксируем ровно y = 0 и y = 63 (cx=64, cy=31.5, h=31.5)
+        if (curH >= 31.8) {
+          drawSquare1x1(fb, 64, 31.5, 31.5, curAng);
+        } else {
+          drawSquare1x1(fb, 64, 32, curH, curAng);
+        }
+      }
+    }
+  }
+  const img = ctx.createImageData(W, H);
+  for (let i = 0; i < W * H; i++) { let v = fb[i] ? 255 : 0; img.data[i * 4] = v; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255; }
+  ctx.putImageData(img, 0, 0);
+}
+
+let playing = false, isOutDir = false, rawP = 0, lastTs = 0;
+function playAnim(out) { isOutDir = out; rawP = 0; playing = true; lastTs = performance.now(); requestAnimationFrame(loop); }
+function loop(ts) { if (!playing) return; rawP += (ts - lastTs) / 2800; lastTs = ts; if (rawP >= 1) { rawP = 1; playing = false; } renderFrame(rawP); if (playing) requestAnimationFrame(loop); }
+renderFrame(0);
+</script>
+</body>
+</html>
+

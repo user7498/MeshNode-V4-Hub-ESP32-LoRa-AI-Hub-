@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>OLED 128x64 — Тест анимации Радар (Волны снизу + наезд колец на глаза)</title>
+<style>
+  body { background: #0f172a; color: #e2e8f0; font-family: monospace; display: flex; flex-direction: column; align-items: center; padding: 18px; margin: 0; }
+  h3 { color: #38bdf8; margin: 0 0 10px 0; }
+  .oled-wrap { background: #020617; border: 3px solid #334155; border-radius: 10px; padding: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.6); }
+  canvas { width: 512px; height: 256px; image-rendering: pixelated; background: #000; display: block; border: 1px solid #1e293b; }
+  .ctrls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; background: #1e293b; padding: 10px 14px; border-radius: 8px; border: 1px solid #334155; }
+  button { background: #0284c7; color: #fff; border: none; padding: 7px 14px; border-radius: 5px; cursor: pointer; font-weight: bold; font-family: inherit; }
+  button.sec { background: #334155; } button.ok { background: #059669; }
+  input[type="range"] { width: 240px; accent-color: #38bdf8; }
+  .phase-lbl { margin-top: 8px; color: #4ade80; font-size: 13px; }
+</style>
+</head>
+<body>
+<h3>Тест анимации OLED 128×64: Радар (Волны снизу + наезд колец на точки глаз)</h3>
+<div class="oled-wrap"><canvas id="cv" width="128" height="64"></canvas></div>
+<div class="phase-lbl" id="ph_info">Фаза 1: Первая волна пролетает снизу вверх</div>
+<div class="ctrls">
+  <button class="ok" onclick="playAnim(false)">▶ Вход (Глаза → Радар)</button>
+  <button class="sec" onclick="playAnim(true)">◀ Выход (Радар → Глаза)</button>
+  <button class="sec" onclick="playing=false">⏸ Пауза</button>
+  <span style="font-size:12px;">Фаза:</span>
+  <input type="range" id="rng" min="0" max="1000" value="0" oninput="playing=false; rawP=this.value/1000; renderFrame(rawP);">
+  <span id="pct_txt" style="width:45px;">0%</span>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const W = 128, H = 64;
+const fb = new Uint8Array(W * H);
+const radarSnap = new Uint8Array(W * H);
+
+function pset(buf, x, y, v = 1) {
+  x = Math.round(x); y = Math.round(y);
+  if (x >= 0 && x < W && y >= 0 && y < H) buf[y * W + x] = v ? 1 : 0;
+}
+function drawCircle(buf, cx, cy, r, dotThr = 0) {
+  if (r < 1) return;
+  const steps = Math.max(24, Math.round(r * 6.5));
+  for (let i = 0; i < steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
+    const x = Math.round(cx + Math.cos(a) * r);
+    const y = Math.round(cy + Math.sin(a) * r);
+    if (dotThr <= 0 || (((x * 73 + y * 151 + (x ^ y) * 29) & 255) >= dotThr)) pset(buf, x, y, 1);
+  }
+}
+function drawUpArcWave(buf, cx, cy, r, thick = 1) {
+  for (let t = 0; t < thick; t++) {
+    const rr = r + t;
+    const steps = Math.max(30, Math.round(rr * 2.5));
+    for (let i = 0; i <= steps; i++) {
+      const a = -Math.PI * 0.85 + (i / steps) * Math.PI * 0.70; // дуга вверх
+      pset(buf, cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, 1);
+    }
+  }
+}
+function rbox(buf, x, y, w, h, r) {
+  for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
+    let ok = true;
+    if (dx < r && dy < r && (dx - r) ** 2 + (dy - r) ** 2 > r * r) ok = false;
+    if (dx >= w - r && dy < r && (dx - (w - 1 - r)) ** 2 + (dy - r) ** 2 > r * r) ok = false;
+    if (dx < r && dy >= h - r && (dx - r) ** 2 + (dy - (h - 1 - r)) ** 2 > r * r) ok = false;
+    if (dx >= w - r && dy >= h - r && (dx - (w - 1 - r)) ** 2 + (dy - (h - 1 - r)) ** 2 > r * r) ok = false;
+    if (ok) pset(buf, x + dx, y + dy, 1);
+  }
+}
+
+// Запекаем эталонный слайд SLIDE_RADAR (R=20, R=10, 24 деления, С В Ю З, точки нод, координаты)
+(function buildRadarSnap() {
+  const off = document.createElement('canvas'); off.width = W; off.height = H;
+  const g = off.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#fff'; g.font = '8px monospace';
+  g.fillText('РАДАР 1км', 1, 7); g.fillText('|06:57', 96, 7);
+  g.fillText('РУЧН:55.13131|59.72457', 1, 63);
+  g.strokeStyle = '#fff'; g.lineWidth = 1;
+  g.beginPath(); g.arc(64, 32, 20, 0, Math.PI * 2); g.stroke();
+  g.beginPath(); g.arc(64, 32, 10, 0, Math.PI * 2); g.stroke();
+  g.fillRect(61, 32, 7, 1); g.fillRect(64, 29, 1, 7);
+  for (let deg = 0; deg < 360; deg += 15) {
+    const a = deg * Math.PI / 180;
+    g.fillRect(Math.round(64 + Math.sin(a) * 23), Math.round(32 - Math.cos(a) * 23), 1, 1);
+  }
+  g.fillText('С', 62, 14); g.fillText('Ю', 62, 54); g.fillText('В', 82, 35); g.fillText('З', 42, 35);
+  g.fillRect(53, 28, 3, 3); g.fillRect(73, 36, 3, 3);
+  const id = g.getImageData(0, 0, W, H).data;
+  for (let i = 0; i < W * H; i++) radarSnap[i] = id[i * 4] > 100 ? 1 : 0;
+})();
+
+
+function drawRadarRig(buf, cx, cy, pulseR, pulseFade) {
+  drawCircle(buf, cx, cy, 20, 0);
+  drawCircle(buf, cx, cy, 10, 0);
+  for (let dx = -3; dx <= 3; dx++) pset(buf, cx + dx, cy, 1);
+  for (let dy = -3; dy <= 3; dy++) pset(buf, cx, cy + dy, 1);
+  if (pulseR > 1) drawCircle(buf, cx, cy, pulseR, pulseFade);
+}
+
+function renderFrame(rawP) {
+  fb.fill(0);
+  const p = isOutDir ? (1.0 - rawP) : rawP;
+  const lbl = document.getElementById('ph_info');
+  document.getElementById('pct_txt').innerText = Math.round(rawP * 100) + '%';
+  document.getElementById('rng').value = Math.round(rawP * 1000);
+
+  if (p < 0.24) {
+    const t = p / 0.24;
+    lbl.innerText = 'Фаза 1: Первая волна пролетает снизу вверх';
+    rbox(fb, 23, 19, 30, 26, 5);
+    rbox(fb, 75, 19, 30, 26, 5);
+    drawUpArcWave(fb, 64, 76, 14 + t * 88, 2);
+  } else if (p < 0.68) {
+    const t = (p - 0.24) / 0.44;
+    const e = t * t * (3 - 2 * t);
+    lbl.innerText = 'Фаза 2: Цельный радар с кольцами и крестиком поднимается снизу и замещает точки глаз';
+
+    if (t < 0.50) {
+      const wt = t / 0.50;
+      drawUpArcWave(fb, 64, 76, 14 + wt * 92, 2);
+    }
+
+    const ew = Math.max(2, Math.round(30 - 28 * e));
+    const eh = Math.max(2, Math.round(26 - 24 * e));
+    const er = Math.min(5, Math.floor(Math.min(ew, eh) / 2));
+    const lx = Math.round(38 + (54 - 38) * e);
+    const rx = Math.round(90 + (74 - 90) * e);
+
+    if (t < 0.92) {
+      rbox(fb, lx - Math.floor(ew / 2), 32 - Math.floor(eh / 2), ew, eh, er);
+      rbox(fb, rx - Math.floor(ew / 2), 32 - Math.floor(eh / 2), ew, eh, er);
+    }
+
+    // Единый цельный радар (R=20 + R=10 + крестик '+') поднимается снизу экрана (cy: 86 -> 32)
+    const cy = Math.round(86 - 54 * e);
+    const pulseR = (t > 0.45) ? Math.round(2 + ((t - 0.45) / 0.55) * 22) : 0;
+    drawRadarRig(fb, 64, cy, pulseR, 70);
+  } else {
+    const t = (p - 0.68) / 0.32;
+    lbl.innerText = 'Фаза 3: Расходящиеся волны из центра + проявление слайда РАДАР';
+    const fadeThr = Math.round(t * 256);
+
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (!radarSnap[y * W + x]) continue;
+      const h = ((x * 53 + y * 97 + (x ^ y) * 29) & 255);
+      if (h < fadeThr) pset(fb, x, y, 1);
+    }
+
+    const w1 = Math.round((t * 34) % 28);
+    const w2 = Math.round(((t + 0.5) * 34) % 28);
+    const wFade = 60 + Math.round(t * 160);
+    drawRadarRig(fb, 64, 32, w1, wFade);
+    drawCircle(fb, 64, 32, w2, wFade);
+  }
+
+  const img = ctx.createImageData(W, H);
+  for (let i = 0; i < W * H; i++) {
+    const v = fb[i] ? 255 : 0;
+    img.data[i * 4] = v; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+let playing = false, isOutDir = false, rawP = 0, lastTs = 0;
+function playAnim(out) { isOutDir = out; rawP = 0; playing = true; lastTs = performance.now(); requestAnimationFrame(loop); }
+function loop(ts) {
+  if (!playing) return;
+  const dt = (ts - lastTs) / 1000; lastTs = ts;
+  rawP += dt / 2.6;
+  if (rawP >= 1) { rawP = 1; playing = false; }
+  renderFrame(rawP);
+  if (playing) requestAnimationFrame(loop);
+}
+renderFrame(0);
+
+
+
+</script>
+</body>
+</html>
