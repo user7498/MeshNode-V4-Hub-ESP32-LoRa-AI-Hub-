@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mesh + NTP + AI Station (BLE Full)</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 12px; }
+  h2 { margin: 0; color: #38bdf8; font-size: 19px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .chip-badge { background: #1e293b; border: 1px solid #38bdf8; color: #7dd3fc; font-size: 11.5px; padding: 2px 7px; border-radius: 5px; font-family: monospace; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .tab { background: #1e293b; border: 1px solid #334155; color: #cbd5e1; padding: 7px 11px; border-radius: 6px; cursor: pointer; font-size: 12.5px; }
+  .tab.active { background: #0284c7; color: #fff; border-color: #38bdf8; font-weight: 600; }
+  .panel { display: none; background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 12px; }
+  .panel.active { display: block; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+  .card { background: #0f172a; border: 1px solid #334155; border-radius: 6px; padding: 10px; }
+  .card h4 { margin: 0 0 8px 0; color: #7dd3fc; font-size: 13.5px; border-bottom: 1px solid #1e293b; padding-bottom: 4px; }
+  label { display: block; font-size: 11.5px; color: #94a3b8; margin-top: 6px; }
+  input, select { width: 100%; box-sizing: border-box; background: #1e293b; border: 1px solid #475569; color: #f8fafc; padding: 5px 7px; border-radius: 4px; margin-top: 2px; font-size: 12.5px; }
+  input[type="checkbox"] { width: 16px; height: 16px; margin-right: 6px; accent-color: #38bdf8; cursor: pointer; }
+  .chk { display: flex; align-items: center; margin-top: 6px; font-size: 12.5px; color: #e2e8f0; cursor: pointer; }
+  button { background: #0284c7; color: #fff; border: none; padding: 7px 12px; border-radius: 5px; cursor: pointer; font-size: 12.5px; font-weight: 600; margin-top: 6px; }
+  button.sec { background: #334155; } button.warn { background: #d97706; } button.ok { background: #059669; }
+  .hw-dim { opacity: 0.55; border-color: #475569 !important; }
+  .chat-box { height: 180px; overflow-y: auto; background: #0f172a; border: 1px solid #334155; padding: 8px; border-radius: 5px; font-size: 12.5px; margin-bottom: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+  th, td { border-bottom: 1px solid #334155; padding: 5px 4px; text-align: left; }
+</style>
+</head>
+<body>
+<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+  <h2>Mesh + NTP + AI Station <span id="chip_badge" class="chip-badge">[BLE Оффлайн]</span></h2>
+  <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+    <button type="button" id="btn_ble_conn" class="ok" style="margin:0;" onclick="bleConnect()">🔵 Подключить BLE</button>
+    <button type="button" id="btn_apply_live" class="sec" style="margin:0;" onclick="bleSaveAll(false)">⚡ Применить</button>
+    <button type="button" class="sec" style="margin:0;" onclick="bleSaveAll(true)">💾 Сохранить и Ребут</button>
+    <button type="button" class="sec" style="margin:0;" onclick="document.getElementById('gear_box').style.display=(document.getElementById('gear_box').style.display==='none'?'block':'none')">⚙️</button>
+  </div>
+</div>
+<div id="gear_box" style="display:none;background:#1e293b;border:1px solid #38bdf8;border-radius:8px;padding:10px;margin-bottom:10px;">
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid #334155;">
+    <span style="font-size:12px;color:#94a3b8;">Пресет платы:</span>
+    <select id="hwPresetId" style="width:190px;margin:0;" onchange="applyPreset(this.value)">
+      <option value="">Индивидуальный (ручной)</option><option value="zero">Сброс в 0 (Чистый)</option>
+      <option value="v43">Heltec V4.3 (Часы)</option><option value="v42">Heltec V4.2 (GC1109)</option>
+      <option value="v3">Heltec V3</option><option value="c3">ESP32-C3 + E22</option>
+      <option value="s3m">ESP32-S3 Mini + E22</option><option value="cls">ESP32 Classic</option>
+    </select>
+    <button type="button" class="warn" style="margin:0;" onclick="if(confirm('Сбросить плату в Чистый старт?'))bleSend('clean_boot')">🧹 Чистый старт</button>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:6px;">
+    <label class="chk" style="margin:0;"><input type="checkbox" class="mod-chk" data-bit="1" onchange="syncMods()"> Радио LoRa</label>
+    <label class="chk" style="margin:0;"><input type="checkbox" class="mod-chk" data-bit="2" onchange="syncMods()"> Брокер MQTT</label>
+    <label class="chk" style="margin:0;"><input type="checkbox" class="mod-chk" data-bit="4" onchange="syncMods()"> Датчики и GPS</label>
+    <label class="chk" style="margin:0;"><input type="checkbox" class="mod-chk" data-bit="8" onchange="syncMods()"> Внешний экран / ТВ</label>
+    <label class="chk" style="margin:0;"><input type="checkbox" class="mod-chk" data-bit="16" onchange="syncMods()"> Реле и LED (I2C)</label>
+    <label class="chk" style="margin:0;"><input type="checkbox" class="mod-chk" data-bit="32" onchange="syncMods()"> ИИ-шлюз / Звук</label>
+    <label class="chk" style="margin:0;"><input type="checkbox" class="mod-chk" data-bit="64" onchange="syncMods()"> Гостевой AP и SD</label>
+    <label class="chk" style="margin:0;"><input type="checkbox" class="mod-chk" data-bit="128" onchange="syncMods()"> Авто / БК</label>
+  </div>
+</div>
+<div class="tabs">
+  <button class="tab active" onclick="showTab(0)">Обзор и Чат</button>
+  <button class="tab" data-mod="3" onclick="showTab(1)">Мешка и MQTT</button>
+  <button class="tab" data-mod="4" onclick="showTab(2)">Датчики и GPS</button>
+  <button class="tab" data-mod="8" onclick="showTab(3)">Экраны и ТВ</button>
+  <button class="tab" data-mod="16" onclick="showTab(4)">Реле, LED и Кнопки</button>
+  <button class="tab" data-mod="64" onclick="showTab(5)">Журнал (Logs)</button>
+  <button class="tab" onclick="showTab(6)">Ассистент и Сеть</button>
+  <button class="tab" data-mod="128" onclick="showTab(7)" style="display:none;">Авто / БК</button>
+</div>
+<div class="panel active" id="p0">
+  <div class="grid">
+    <div class="card"><h4>Время, GPS и Питание</h4><div>Время ESP: <b id="st_esp_t" style="font-size:17px;">--:--:--</b></div><div style="font-size:12px;color:#94a3b8;margin-top:4px;">Спутники: <b id="st_sats">0</b> | Точность: <b id="st_acc">--</b></div><div style="font-size:12px;color:#4ade80;margin-top:3px;" id="st_pwr">USB: -- | АКБ: --</div></div>
+    <div class="card"><h4>Погода и Эфир</h4><div>Внутр.: <b id="st_in">--</b></div><div style="margin-top:4px;">Сеть: <b id="st_out">--</b></div><div style="font-size:12px;color:#38bdf8;margin-top:4px;">LoRa RX/TX: <b id="st_lcnt">0/0</b></div></div>
+    <div class="card"><h4>Быстрые действия</h4><button class="ok" onclick="bleSend('scan')">Поиск нод</button><button class="sec" onclick="bleSend('next')">След. слайд</button><button class="warn" onclick="bleSend('wake')">Джарвис</button><button class="sec" id="btn_r1" onclick="bleSend('r1')">Реле 1</button><button class="sec" id="btn_r2" onclick="bleSend('r2')">Реле 2</button></div>
+  </div>
+  <div class="grid" style="margin-top:10px;">
+    <div class="card"><h4>Чат (LoRa / MQTT / ИИ)</h4><div class="chat-box" id="chat_box"></div>
+      <div style="display:flex;gap:5px;"><select id="chat_to" style="width:135px;"><option value="broadcast">Общий канал</option></select><input id="chat_in" placeholder="Сообщение..."><button onclick="sendBleChat('lora')">В Эфир</button><button class="ok" onclick="sendBleChat('ai')">ИИ</button></div>
+    </div>
+    <div class="card"><h4>Активные ноды</h4><table><thead><tr><th>Имя</th><th>ID</th><th>Канал</th><th>Показания</th><th>RSSI</th></tr></thead><tbody id="nodes_tbl"></tbody></table></div>
+  </div>
+</div>
+<div class="panel" id="p1"><div class="grid">
+  <div class="card"><h4>Узел и Роль</h4><label>Короткое / Длинное имя</label><div style="display:flex;gap:4px;"><input id="nodeShortName" maxlength="4" style="width:75px;"><input id="nodeLongName" maxlength="30"></div>
+    <label>Роль Meshtastic</label><select id="loraRole"><option value="0">CLIENT</option><option value="1">CLIENT_MUTE</option><option value="2">ROUTER</option><option value="5">TRACKER</option><option value="6">SENSOR</option><option value="8">CLIENT_HIDDEN</option><option value="12">CLIENT_BASE</option></select>
+    <label>Канал 0 / Ключ PSK</label><div style="display:flex;gap:4px;"><input id="loraChanName" placeholder="LongFast"><input id="loraChanPsk" placeholder="AQ=="></div>
+  </div>
+  <div class="card"><h4>Радиомодуль LoRa</h4><label class="chk"><input type="checkbox" id="loraEnabled"> Включить LoRa #1</label><label class="chk"><input type="checkbox" id="loraTxEnabled"> Передача TX</label>
+    <label>Частота (МГц) / Слот / TX (дБм)</label><div style="display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:4px;"><input type="number" step="0.001" id="loraFreq"><input type="number" id="loraChanNum"><input type="number" id="loraTxPower"></div>
+    <label>Пресет модема</label><select id="loraModemPreset"><option value="0">LongFast (SF11/BW250)</option><option value="1">LongSlow</option><option value="3">MediumFast</option><option value="4">ShortFast</option></select>
+    <label>SPI (CS, DIO1, RST, BUSY, SCK, MISO, MOSI)</label><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;"><input type="number" id="loraCsPin"><input type="number" id="loraDio1Pin"><input type="number" id="loraRstPin"><input type="number" id="loraBusyPin"><input type="number" id="loraSckPin"><input type="number" id="loraMisoPin"><input type="number" id="loraMosiPin"></div>
+    <label>FEM (PWR, CSD, RX, TX, VEXT)</label><div style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px;"><input type="number" id="loraFemPwrPin"><input type="number" id="loraFemCsdPin"><input type="number" id="loraFemRxPin"><input type="number" id="loraFemTxPin"><input type="number" id="loraVextPin"></div>
+  </div>
+  <div class="card" id="card_mqtt"><h4>Транспорт MQTT</h4><label class="chk"><input type="checkbox" id="mqttEnabled"> Включить MQTT #1</label><label class="chk"><input type="checkbox" id="mqttBridgeLora"> Мост LoRa ↔ MQTT</label>
+    <label>Сервер / Порт / Топик</label><div style="display:grid;grid-template-columns:1.5fr 65px;gap:4px;"><input id="mqttServer"><input type="number" id="mqttPort"></div><input id="mqttTopic" placeholder="msh/RU/#">
+    <div style="display:flex;gap:4px;margin-top:4px;"><input id="mqttUser" placeholder="Логин"><input id="mqttPass" placeholder="Пароль"></div>
+  </div>
+</div></div>
+<div class="panel" id="p2"><div class="grid">
+  <div class="card"><h4>Метеодатчики и I2C</h4><label>I2C SDA / SCL</label><div style="display:flex;gap:4px;"><input type="number" id="sensorSdaPin"><input type="number" id="sensorSclPin"></div>
+    <label>Давление / Влажность</label><div style="display:flex;gap:4px;"><select id="sensorBaroModel"><option value="0">Выкл</option><option value="1">BME280</option><option value="2">BMP280</option></select><select id="sensorHumModel"><option value="0">Выкл</option><option value="1">AHT10</option><option value="2">AHT20</option><option value="3">SHT31</option></select></div>
+    <label>DS18B20 пин / Корр. °C</label><div style="display:flex;gap:4px;"><input type="number" id="sensorDs18Pin"><input type="number" step="0.1" id="tempOffset"></div>
+  </div>
+  <div class="card"><h4>GPS и Координаты</h4><label class="chk"><input type="checkbox" id="gpsEnabled"> Включить GPS</label><label>PWR / RX / TX</label><div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;"><input type="number" id="gpsPwrPin"><input type="number" id="gpsRxPin"><input type="number" id="gpsTxPin"></div>
+    <label>Широта / Долгота / Высота</label><div style="display:grid;grid-template-columns:1fr 1fr 75px;gap:4px;"><input type="number" step="0.00001" id="fixedLat"><input type="number" step="0.00001" id="fixedLon"><input type="number" id="fixedAlt"></div>
+  </div>
+</div></div>
+<div class="panel" id="p3"><div class="grid">
+  <div class="card"><h4>OLED и Кадрирование TFT</h4><label class="chk"><input type="checkbox" id="internalOledEnabled"> Встроенный OLED</label><label class="chk"><input type="checkbox" id="invertDisplay"> Инверсия экрана</label>
+    <label>Яркость OLED (5..255)</label><input type="range" min="5" max="255" id="internalOledBrightness" oninput="bleSend('br '+this.value)">
+    <label>Внешний экран: Шина / Чип</label><div style="display:flex;gap:4px;"><select id="extDispBus"><option value="0">Выкл</option><option value="1">I2C</option><option value="2">SPI TFT</option><option value="3">UART-HDMI</option></select><select id="extDispChip"><option value="0">SSD1306</option><option value="2">ST7789</option><option value="3">ST7735</option></select></div>
+    <label>Окно TFT (X, Y, Ш, В) и Зум %</label><div style="display:grid;grid-template-columns:repeat(5,1fr);gap:3px;"><input type="number" id="tftCropX"><input type="number" id="tftCropY"><input type="number" id="tftCropW"><input type="number" id="tftCropH"><input type="number" id="tftZoomPct"></div>
+  </div>
+  <div class="card"><h4>Карусель слайдов</h4><label class="chk"><input type="checkbox" id="manualCarousel"> Ручной режим (Р)</label><label class="chk"><input type="checkbox" id="faceScreenEnabled"> Маскот (Глаза)</label><label class="chk"><input type="checkbox" id="clockScreenEnabled"> Крупные часы</label><label class="chk"><input type="checkbox" id="analogClockScreenEnabled"> Аналоговые часы</label><label class="chk"><input type="checkbox" id="netWeatherSlideEnabled"> Погода</label><label class="chk"><input type="checkbox" id="chatScreenEnabled"> Чат</label><label class="chk"><input type="checkbox" id="launcherScreenEnabled"> Лаунчер 3×3</label></div>
+</div></div>
+<div class="panel" id="p4"><div class="grid">
+  <div class="card"><h4>Кнопки управления (ТВ / Монитор)</h4>
+    <label class="chk"><input type="checkbox" id="btn5Mode"> Включить 5-кнопочный режим (ТВ/монитор)</label>
+    <label>PRG (родной 0/9) / Дублёр PRG (0 или 200..215)</label><div style="display:flex;gap:4px;"><input type="number" id="btnPin"><input type="number" id="prgExtPin" placeholder="0 или 204"></div>
+    <label>Launch (ОК) / Menu / Up (+) / Down (-)</label><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;"><input type="number" id="launcherBtnPin" placeholder="33"><input type="number" id="menuBtnPin" placeholder="0"><input type="number" id="upBtnPin" placeholder="0"><input type="number" id="downBtnPin" placeholder="0"></div>
+    <label class="chk"><input type="checkbox" id="pca9685Enabled"> ШИМ PCA9685 (100..115)</label><label class="chk"><input type="checkbox" id="mcp23017Enabled"> Порты MCP23017 (200..215)</label>
+  </div>
+  <div class="card"><h4>Системные LED и RGB-бар ИИ</h4><label>LoRa / MQTT / Wi-Fi / BLE / GPS</label><div style="display:grid;grid-template-columns:repeat(5,1fr);gap:3px;"><input type="number" id="ledLoraPin"><input type="number" id="ledMqttPin"><input type="number" id="ledWifiPin"><input type="number" id="ledBlePin"><input type="number" id="ledGpsPin"></div>
+    <label>RGB ИИ: Режим / R / G / B</label><div style="display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr;gap:3px;"><select id="rgbMode"><option value="0">Выкл</option><option value="1">Общ -</option><option value="2">Общ +</option></select><input type="number" id="rgbRPin"><input type="number" id="rgbGPin"><input type="number" id="rgbBPin"></div>
+  </div>
+</div></div>
+<div class="panel" id="p5"><div class="card"><h4>Системный журнал (Logs) <button class="sec" style="margin:0 0 0 6px;padding:3px 8px;" onclick="copyLogs()">Копия</button><button class="warn" style="margin:0 0 0 4px;padding:3px 8px;" onclick="bleLogs={};renderLogs();bleSend('clrlog')">Очистить</button></h4><div class="chat-box" id="logs_box" style="height:260px;font-family:monospace;font-size:11.5px;"></div></div></div>
+<div class="panel" id="p6"><div class="grid">
+  <div class="card"><h4>4-канальный микшер громкости и I2S</h4>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;"><input type="number" id="i2sBclkPin" placeholder="BCLK"><input type="number" id="i2sLrcPin" placeholder="LRC"><input type="number" id="i2sDinPin" placeholder="DIN"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:4px;">
+      <div><small>Будильник %</small><input type="number" min="0" max="100" id="volAlarmPct"></div>
+      <div><small>Система %</small><input type="number" min="0" max="100" id="volSysPct"></div>
+      <div><small>Джарвис %</small><input type="number" min="0" max="100" id="volAiPct"></div>
+      <div><small>Музыка %</small><input type="number" min="0" max="100" id="volMusicPct"></div>
+    </div>
+  </div>
+  <div class="card" id="card_wifi"><h4>Сеть Wi-Fi, ИИ ПК и АКБ</h4>
+    <select id="radio24Mode"><option value="0">0 - Wi-Fi</option><option value="1">1 - BLE</option><option value="2">2 - ВЫКЛ</option></select>
+    <div style="display:flex;gap:4px;margin-top:4px;"><input id="wifiSsid" placeholder="SSID"><input id="wifiPass" type="password" placeholder="Пароль"></div>
+    <div class="chk"><input type="checkbox" id="aiGatewayEnabled"> Шлюз ИИ ПК</div>
+    <div style="display:flex;gap:4px;margin-top:4px;"><input id="pcHostIp" placeholder="IP ПК"><input id="aiName" placeholder="Джарвис"></div>
+    <div style="display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:4px;margin-top:4px;"><select id="batProfile"><option value="0">Li-Ion</option><option value="1">2S LTO</option><option value="2">Ni-Cd</option><option value="3">12V AGM</option></select><input type="number" id="batAdcPin" placeholder="ADC"><input type="number" step="0.01" id="batDivMult" placeholder="4.90"></div>
+  </div>
+</div></div>
+<div class="panel" id="p7"><div class="card"><h4>Авто / БК (Пины через «Реле, LED и Кнопки»)</h4><p style="font-size:12px;color:#94a3b8;">Модуль подготовлен в ядре прошивки. Используйте каналы MCP23017 (200..215) для ЦЗ, ДХО и иммобилайзера.</p></div></div>
+<script>
+const bleFields = [
+  'hwPresetId','nodeShortName','nodeLongName','loraRole','loraChanName','loraChanPsk','loraEnabled','loraTxEnabled','loraFreq','loraChanNum','loraTxPower','loraModemPreset',
+  'loraCsPin','loraDio1Pin','loraRstPin','loraBusyPin','loraSckPin','loraMisoPin','loraMosiPin','loraFemPwrPin','loraFemCsdPin','loraFemRxPin','loraFemTxPin','loraVextPin',
+  'mqttEnabled','mqttBridgeLora','mqttServer','mqttPort','mqttTopic','mqttUser','mqttPass',
+  'sensorSdaPin','sensorSclPin','sensorBaroModel','sensorHumModel','sensorDs18Pin','tempOffset','gpsEnabled','gpsPwrPin','gpsRxPin','gpsTxPin','fixedLat','fixedLon','fixedAlt',
+  'internalOledEnabled','invertDisplay','internalOledBrightness','extDispBus','extDispChip','tftCropX','tftCropY','tftCropW','tftCropH','tftZoomPct',
+  'manualCarousel','faceScreenEnabled','clockScreenEnabled','analogClockScreenEnabled','netWeatherSlideEnabled','chatScreenEnabled','launcherScreenEnabled',
+  'btn5Mode','btnPin','prgExtPin','launcherBtnPin','menuBtnPin','upBtnPin','downBtnPin','pca9685Enabled','mcp23017Enabled',
+  'ledLoraPin','ledMqttPin','ledWifiPin','ledBlePin','ledGpsPin','rgbMode','rgbRPin','rgbGPin','rgbBPin',
+  'i2sBclkPin','i2sLrcPin','i2sDinPin','volAlarmPct','volSysPct','volAiPct','volMusicPct',
+  'radio24Mode','wifiSsid','wifiPass','aiGatewayEnabled','pcHostIp','aiName','batProfile','batAdcPin','batDivMult'
+];
+let bleRx = null, bleTx = null, bleBuf = '', cfgChunks = {}, bleNodes = {}, bleChat = {}, bleLogs = {}, curModMask = 0;
+
+function showTab(n) {
+  document.querySelectorAll('.tab').forEach((t, i) => t.classList.toggle('active', i === n));
+  document.querySelectorAll('.panel').forEach((p, i) => p.classList.toggle('active', i === n));
+}
+
+function syncMods() {
+  let m = 0;
+  document.querySelectorAll('.mod-chk').forEach(c => { if (c.checked) m |= parseInt(c.dataset.bit); });
+  curModMask = m;
+  document.querySelectorAll('.tab[data-mod]').forEach(t => {
+    const b = parseInt(t.dataset.mod);
+    t.style.display = ((m === 0) ? (b !== 128) : ((m & b) !== 0)) ? 'inline-block' : 'none';
+  });
+}
+
+function applyChipCapabilities(chip, hasWifi, hasBle) {
+  const b = document.getElementById('chip_badge');
+  b.innerText = `[${chip || 'ESP32'}]`;
+  b.style.borderColor = '#4ade80';
+  const wCard = document.getElementById('card_wifi'), mCard = document.getElementById('card_mqtt');
+  if (!hasWifi) {
+    if (wCard) { wCard.classList.add('hw-dim'); wCard.title = 'Встроенный Wi-Fi отсутствует в чипе (требуется внешний модуль)'; }
+    if (mCard) { mCard.classList.add('hw-dim'); mCard.title = 'Нет встроенного Wi-Fi для MQTT (можно использовать внешний шлюз)'; }
+  }
+}
+
+function applyPreset(v) {
+  if (!v) return;
+  const setV = o => Object.keys(o).forEach(k => { const e = document.getElementById(k); if (e) { if (e.type === 'checkbox') e.checked = !!o[k]; else e.value = o[k]; } });
+  if (v === 'v43' || v === 'v42') {
+    setV({ loraCsPin:8, loraDio1Pin:14, loraRstPin:12, loraBusyPin:13, loraSckPin:9, loraMisoPin:11, loraMosiPin:10, loraFemPwrPin:7, loraFemCsdPin:2, loraFemRxPin:5, loraFemTxPin:(v==='v42'?46:0), loraVextPin:36, sensorSdaPin:17, sensorSclPin:18, extDispBus:2, extDispChip:2, gpsPwrPin:34, gpsRxPin:42, gpsTxPin:41, batAdcPin:1, batDivMult:'4.90', launcherBtnPin:33, ledLoraPin:100, ledMqttPin:101, ledWifiPin:102, ledBlePin:103, ledGpsPin:104, rgbMode:1, rgbRPin:112, rgbGPin:113, rgbBPin:114, loraEnabled:true, loraTxEnabled:true, mqttEnabled:true, gpsEnabled:true, internalOledEnabled:true, pca9685Enabled:true });
+  } else if (v === 'v3') {
+    setV({ loraCsPin:8, loraDio1Pin:14, loraRstPin:12, loraBusyPin:13, loraSckPin:9, loraMisoPin:11, loraMosiPin:10, loraFemPwrPin:0, loraFemCsdPin:0, loraFemRxPin:0, loraFemTxPin:0, loraVextPin:21, sensorSdaPin:17, sensorSclPin:18, batAdcPin:1, batDivMult:'4.90', ledLoraPin:35, loraEnabled:true, loraTxEnabled:true, internalOledEnabled:true, extDispBus:0, pca9685Enabled:false });
+  } else if (v === 'c3') {
+    setV({ loraCsPin:7, loraDio1Pin:3, loraRstPin:2, loraBusyPin:10, loraSckPin:4, loraMisoPin:5, loraMosiPin:6, loraFemRxPin:20, loraVextPin:0, sensorSdaPin:8, sensorSclPin:9, batAdcPin:0, ledLoraPin:8, loraEnabled:true, loraTxEnabled:true, internalOledEnabled:false, extDispBus:0 });
+  } else if (v === 's3m') {
+    setV({ loraCsPin:10, loraDio1Pin:4, loraRstPin:5, loraBusyPin:6, loraSckPin:12, loraMisoPin:13, loraMosiPin:11, sensorSdaPin:8, sensorSclPin:9, batAdcPin:1, ledLoraPin:48, loraEnabled:true, loraTxEnabled:true, internalOledEnabled:false });
+  } else if (v === 'cls') {
+    setV({ loraCsPin:5, loraDio1Pin:26, loraRstPin:14, loraBusyPin:27, loraSckPin:18, loraMisoPin:19, loraMosiPin:23, sensorSdaPin:21, sensorSclPin:22, batAdcPin:35, ledLoraPin:2, loraEnabled:true, loraTxEnabled:true, internalOledEnabled:false });
+  }
+}
+
+async function bleConnect() {
+  try {
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: ['6e400001-b5a3-f393-e0a9-e50e24dcca9e'] }] });
+    const srv = await dev.gatt.connect();
+    const svc = await srv.getPrimaryService('6e400001-b5a3-f393-e0a9-e50e24dcca9e');
+    bleRx = await svc.getCharacteristic('6e400002-b5a3-f393-e0a9-e50e24dcca9e');
+    bleTx = await svc.getCharacteristic('6e400003-b5a3-f393-e0a9-e50e24dcca9e');
+    await bleTx.startNotifications();
+    bleTx.addEventListener('characteristicvaluechanged', e => {
+      bleBuf += new TextDecoder().decode(e.target.value);
+      let nl;
+      while ((nl = bleBuf.indexOf('\n')) >= 0) { onBleLine(bleBuf.slice(0, nl)); bleBuf = bleBuf.slice(nl + 1); }
+    });
+    document.getElementById('btn_ble_conn').innerText = '🟢 BLE Подключён';
+    await bleSend('get_cfg');
+  } catch (e) { alert('Ошибка BLE: ' + e.message); }
+}
+
+async function bleSend(cmd) {
+  if (!bleRx) return;
+  const enc = new TextEncoder().encode(cmd + '\n');
+  for (let i = 0; i < enc.length; i += 160) {
+    await bleRx.writeValueWithoutResponse(enc.slice(i, i + 160));
+    await new Promise(r => setTimeout(r, 15));
+  }
+}
+
+async function bleSaveAll(reboot) {
+  if (!bleRx) { alert('Сначала подключитесь по BLE!'); return; }
+  const o = { enabledModulesMask: curModMask };
+  bleFields.forEach(k => { const e = document.getElementById(k); if (e) o[k] = (e.type === 'checkbox') ? (e.checked ? 1 : 0) : e.value; });
+  const raw = JSON.stringify(o);
+  for (let i = 0; i < raw.length; i += 140) await bleSend('cfg_set ' + raw.slice(i, i + 140));
+  await bleSend('cfg_save ' + (reboot ? '1' : '0'));
+  alert(reboot ? 'Сохранено! Плата перезагружается...' : 'Настройки применены!');
+}
+
+function sendBleChat(m) {
+  const inp = document.getElementById('chat_in'), txt = inp.value.trim(), to = document.getElementById('chat_to').value;
+  if (!txt) return; inp.value = '';
+  if (m === 'ai') bleSend('ai ' + txt);
+  else bleSend(to === 'broadcast' ? ('chat ' + txt) : ('dm ' + to + ' ' + txt));
+}
+
+function onBleLine(s) {
+  try {
+    const d = JSON.parse(s);
+    if (d.tp === 'st') {
+      document.getElementById('st_esp_t').innerText = d.t || '--:--:--';
+      document.getElementById('st_sats').innerText = d.sat || 0;
+      document.getElementById('st_acc').innerText = d.acc || '--';
+      document.getElementById('st_in').innerText = (d.in || '--') + ' (' + (d.ine || '--') + ')';
+      document.getElementById('st_out').innerText = (d.out || '--') + ' (' + (d.oute || '--') + ')';
+      document.getElementById('st_lcnt').innerText = (d.lrx || 0) + '/' + (d.ltx || 0);
+      if (d.pwr) document.getElementById('st_pwr').innerText = d.pwr;
+      if (d.chip) applyChipCapabilities(d.chip, d.wfHw !== 0, d.blHw !== 0);
+    } else if (d.tp === 'cfg') {
+      cfgChunks[d.p] = d.d;
+      if (Object.keys(cfgChunks).length >= d.n) {
+        let full = ''; for (let i = 1; i <= d.n; i++) full += (cfgChunks[i] || '');
+        cfgChunks = {};
+        const c = JSON.parse(full);
+        bleFields.forEach(k => { const e = document.getElementById(k); if (e && c[k] !== undefined) { if (e.type === 'checkbox') e.checked = !!c[k]; else e.value = c[k]; } });
+        if (c.chip) applyChipCapabilities(c.chip, c.wfHw !== 0, c.blHw !== 0);
+        document.querySelectorAll('.mod-chk').forEach(cb => { cb.checked = !!((c.enabledModulesMask || 0) & parseInt(cb.dataset.bit)); });
+        syncMods();
+      }
+    } else if (d.tp === 'nd') {
+      bleNodes[d.id] = d;
+      const arr = Object.values(bleNodes);
+      document.getElementById('nodes_tbl').innerHTML = arr.map(x => `<tr><td><b>${x.nm}</b></td><td>${x.id}</td><td>${x.v}</td><td>${x.t} / ${x.h}</td><td>${x.rs}</td></tr>`).join('');
+      const sel = document.getElementById('chat_to'), cur = sel.value;
+      sel.innerHTML = '<option value="broadcast">Общий канал</option>' + arr.map(x => `<option value="${x.id}">ЛС: ${x.nm}</option>`).join('');
+      if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+    } else if (d.tp === 'ch') {
+      bleChat[d.i] = d;
+      const b = document.getElementById('chat_box');
+      b.innerHTML = Object.keys(bleChat).sort((a, b) => a - b).map(k => `<div><b>[${bleChat[k].tm}] ${bleChat[k].s}:</b> ${bleChat[k].m}</div>`).join('');
+      b.scrollTop = b.scrollHeight;
+    } else if (d.tp === 'lg') {
+      bleLogs[d.i] = d.v; renderLogs();
+    }
+  } catch (e) {}
+}
+
+function renderLogs() {
+  const b = document.getElementById('logs_box');
+  b.innerHTML = Object.keys(bleLogs).sort((a, b) => a - b).map(k => `<div>${bleLogs[k]}</div>`).join('');
+  b.scrollTop = b.scrollHeight;
+}
+function copyLogs() {
+  const t = document.createElement('textarea');
+  t.value = Object.keys(bleLogs).sort((a, b) => a - b).map(k => bleLogs[k]).join('\n');
+  document.body.appendChild(t); t.select(); document.execCommand('copy'); document.body.removeChild(t);
+}
+</script>
+</body>
+</html>
