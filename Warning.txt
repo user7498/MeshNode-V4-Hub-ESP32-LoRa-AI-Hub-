@@ -2,6 +2,9 @@
 # ESP32 Boards, CPU Cores & Module Pinout Reference (`MeshNTP_Station`)
 # ================================================================================
 
+# To accurately identify your ESP32 board revision and memory specs, run:
+`esptool --port COM4 flash_id` (requires Arduino IDE and Python installed).
+
 ## 1. CPU Core Count & Arduino IDE Pre-Flashing Setup
 --------------------------------------------------------------------------------
 * **Dual-Core Boards** (Background tasks run on Core 0, Displays & Web UI on Core 1):
@@ -40,6 +43,9 @@
 # ================================================================================
 # ПАМЯТКА ПО ПЛАТАМ ESP32, ЯДРАМ И РАСПИНОВКЕ МОДУЛЕЙ (MeshNTP_Station)
 # ================================================================================
+
+# Для более правильного определения версии и содержания вашей ESP 32 платы используйте 
+esptool --port COM4 flash_id` , но он работает при наличии arduino IDE и наличии Phyton
 
 ## 1. КОЛИЧЕСТВО ЯДЕР И НАСТРОЙКА ПЕРЕД ПРОШИВКОЙ В ARDUINO IDE
 --------------------------------------------------------------------------------
