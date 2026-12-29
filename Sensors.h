@@ -28,7 +28,23 @@ static unsigned long lastWindCalcMs = 0;
 void triggerNodeScan();
 void triggerJarvisWake();
 extern time_t getActiveLocalTime();
+extern void applySerialCleanBoot();
+extern void switchCleanBootRadio();
+
+uint8_t getBoardDiagLedPin() {
+#if CONFIG_IDF_TARGET_ESP32S3
+  return 35;
+#elif CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32H2
+  return 8;
+#elif CONFIG_IDF_TARGET_ESP32S2
+  return 15;
+#else
+  return 2;
+#endif
+}
+
 void IRAM_ATTR onWindPulseIsr() { windPulseCount++; }
+
 void IRAM_ATTR onButtonIsr() {
   bool pressed = (digitalRead(cfg.btnPin) == LOW);
   unsigned long now = millis();
@@ -500,14 +516,15 @@ extern String formatDateDMY(time_t t);
 extern String formatTimeHMS(time_t t);
 
 void appendPowerLog(const String &evText) {
-  if (!LittleFS.begin(true)) return;
-  if (LittleFS.exists("/power_log.csv")) {
-    File chk = LittleFS.open("/power_log.csv", FILE_READ);
+  fs::FS* fs = getFlashFs();
+  if (!fs) return;
+  if (fs->exists("/power_log.csv")) {
+    File chk = fs->open("/power_log.csv", FILE_READ);
     size_t sz = chk ? chk.size() : 0;
     if (chk) chk.close();
-    if (sz > 16384) LittleFS.remove("/power_log.csv");
+    if (sz > 16384) fs->remove("/power_log.csv");
   }
-  File f = LittleFS.open("/power_log.csv", FILE_APPEND);
+  File f = fs->open("/power_log.csv", FILE_APPEND);
   if (!f) return;
   time_t loc = getActiveLocalTime();
   String dtStr = (loc > 0) ? (formatDateDMY(loc) + " " + formatTimeHMS(loc)) : ("UP:" + String(millis() / 1000UL) + "s");
@@ -518,9 +535,15 @@ void appendPowerLog(const String &evText) {
 
 void readPowerSensors() {
   if (isValidPin(cfg.batAdcPin)) {
-    if (cfg.batAdcPin == 1) { pinMode(37, OUTPUT); digitalWrite(37, HIGH); delay(2); }
-    uint32_t mv = analogReadMilliVolts(cfg.batAdcPin);
-    if (cfg.batAdcPin == 1) digitalWrite(37, LOW);
+    if (cfg.batAdcPin == 1) { pinMode(37, OUTPUT); digitalWrite(37, HIGH); delay(12); }
+    uint32_t mvSum = 0;
+    for (int k = 0; k < 4; k++) { mvSum += analogReadMilliVolts(cfg.batAdcPin); delayMicroseconds(250); }
+    uint32_t mv = mvSum / 4;
+    if (cfg.batAdcPin == 1) {
+      // На части ревизий Heltec V4/V3 ключ делителя активен по LOW — перепроверяем, если замер по HIGH дал 0
+      if (mv < 450) { digitalWrite(37, LOW); delay(12); mv = analogReadMilliVolts(cfg.batAdcPin); }
+      digitalWrite(37, LOW);
+    }
     state.batVolts = (mv / 1000.0f) * cfg.batDivMult;
     state.batPct = (state.batVolts > 2.2f) ? calcBatteryCurvePct(state.batVolts) : -1;
   } else { state.batVolts = 0.0f; state.batPct = -1; }
@@ -653,7 +676,22 @@ void startAllLedsTest() { ledTestUntilMs = millis() + 14000UL; }
 
 void updateStatusLeds() {
   unsigned long now = millis();
+  if (cfg.cleanBootMode) {
+    bool cliOk = (cfg.radio24Mode == 0 && (WiFi.status() == WL_CONNECTED || WiFi.softAPgetStationNum() > 0)) ||
+                 (cfg.radio24Mode == 1 && state.bleClientConnected);
+    if (!cliOk) {
+      uint8_t lp = isValidPin(cfg.ledLoraPin) ? cfg.ledLoraPin : getBoardDiagLedPin();
+      bool radioOk = (cfg.radio24Mode == 0 && state.hasHwWifi) || (cfg.radio24Mode == 1 && state.hasHwBle);
+      bool on = false;
+      if (!radioOk) on = (((now / 166UL) % 2) == 0);
+      else if (cfg.radio24Mode == 0) on = ((now % 2120UL) < 120UL);
+      else { uint32_t m = now % 2380UL; on = (m < 120UL) || (m >= 260UL && m < 380UL); }
+      extAnalogWrite(lp, on ? 160 : 0);
+      return;
+    }
+  }
   if (ledTestUntilMs > now) {
+
     unsigned long el = 14000UL - (ledTestUntilMs - now);
     uint8_t allPins[12] = { cfg.ledLoraPin, cfg.ledMqttPin, cfg.ledWifiPin, cfg.ledBlePin, cfg.ledGpsPin, cfg.ledUsbPin, cfg.ledChgPin, cfg.ledBatPin, cfg.ledAlarmPin, cfg.ledTimerPin, cfg.ledAiPin, cfg.ledNetPin };
     if (el < 4000UL) {
@@ -726,9 +764,13 @@ void initSensorsAndGps() {
     pinMode(cfg.btnPin, INPUT_PULLUP);
     attachInterrupt(digitalPinToInterrupt(cfg.btnPin), onButtonIsr, CHANGE);
   }
-  if (cfg.launcherBtnPin > 0 && cfg.launcherBtnPin != 255 && cfg.launcherBtnPin != cfg.btnPin) {
-    pinMode(cfg.launcherBtnPin, INPUT_PULLUP);
+  uint8_t extraBtns[4] = { cfg.launcherBtnPin, cfg.menuBtnPin, cfg.upBtnPin, cfg.downBtnPin };
+  for (int i = 0; i < 4; i++) {
+    if (isValidGpio(extraBtns[i]) && extraBtns[i] != cfg.btnPin) pinMode(extraBtns[i], INPUT_PULLUP);
   }
+  if (isValidGpio(cfg.prgExtPin) && cfg.prgExtPin != cfg.btnPin) pinMode(cfg.prgExtPin, INPUT_PULLUP);
+
+
   if (cfg.touchType == 1 && cfg.touchPin1 > 0 && cfg.touchPin1 != 255) {
     pinMode(cfg.touchPin1, OUTPUT); digitalWrite(cfg.touchPin1, HIGH);
   }
@@ -747,6 +789,8 @@ void initSensorsAndGps() {
     initI2cExpanders();
     bmeReady = initBmeBmp280(); ahtReady = initAhtSensor(); shtReady = initSht31Sensor(); bhReady = initBh1750Sensor();
     magReady = initCompassSensor();
+    sensorWire.beginTransmission(0x68);
+    state.ds3231Present = (sensorWire.endTransmission() == 0);
   }
 
   if (cfg.sensorWindModel == 1 && isValidGpio(cfg.sensorWindPin)) {
@@ -865,9 +909,72 @@ bool readTouchCell(uint8_t &outCell) {
   return (outCell < 9);
 }
 
+bool readBtnActive(uint8_t p) {
+  if (!isValidPin(p)) return false;
+  if (p >= 200 && p <= 215) return !extDigitalRead(p);
+  return (p <= 48) ? (digitalRead(p) == LOW) : false;
+}
+
+void adjustVolumeStep(int delta) {
+  state.volOsdUntilMs = millis() + 60000UL;
+  if (state.volOsdMode == 0) {
+    cfg.audioVolPct = (uint8_t)constrain((int)cfg.audioVolPct + delta, 0, 100);
+  } else {
+    uint8_t* ch[4] = { &cfg.volAlarmPct, &cfg.volSysPct, &cfg.volAiPct, &cfg.volMusicPct };
+    *ch[state.volOsdChan & 3] = (uint8_t)constrain((int)(*ch[state.volOsdChan & 3]) + delta, 0, 100);
+  }
+}
+
 void updateUiInputsFast() {
   if (state.menuOpen && (millis() - state.menuLastActMs > 20000UL)) state.menuOpen = false;
   if (state.launcherActive && (millis() - state.launcherLastActMs > 30000UL)) state.launcherActive = false;
+  if (state.volOsdUntilMs > 0 && millis() >= state.volOsdUntilMs) { state.volOsdUntilMs = 0; state.volOsdMode = 0; saveConfig(); }
+
+  bool prgNow = readBtnActive(cfg.btnPin) || readBtnActive(cfg.prgExtPin);
+  bool lncNow = readBtnActive(cfg.launcherBtnPin);
+  static unsigned long bootResetHoldMs = 0, comboResetHoldMs = 0;
+  if (millis() < 12000UL && prgNow && !lncNow) {
+    if (bootResetHoldMs == 0) bootResetHoldMs = millis();
+    else if (millis() - bootResetHoldMs >= 5000UL) { bootResetHoldMs = 0; applySerialCleanBoot(); }
+  } else bootResetHoldMs = 0;
+  if (prgNow && lncNow) {
+    if (comboResetHoldMs == 0) comboResetHoldMs = millis();
+    else if (millis() - comboResetHoldMs >= 5000UL) { comboResetHoldMs = 0; applySerialCleanBoot(); }
+  } else comboResetHoldMs = 0;
+
+  if (cfg.btn5Mode) {
+    static unsigned long t5[5] = {0};
+    bool st5[5] = { prgNow, lncNow, readBtnActive(cfg.menuBtnPin), readBtnActive(cfg.upBtnPin), readBtnActive(cfg.downBtnPin) };
+    for (int i = 0; i < 5; i++) {
+      if (st5[i] && t5[i] == 0) t5[i] = millis();
+      else if (!st5[i] && t5[i] > 0) {
+        unsigned long dur = millis() - t5[i]; t5[i] = 0;
+        if (dur < 35) continue;
+        state.menuLastActMs = millis();
+        if (i == 0) {
+          if (cfg.cleanBootMode && dur >= 1700) { switchCleanBootRadio(); }
+          else if (state.volOsdUntilMs > millis()) { state.volOsdUntilMs = 0; state.volOsdMode = 0; saveConfig(); }
+          else if (state.menuOpen) { if (state.menuLevel > 0) { state.menuLevel--; state.menuIdx = 0; } else state.menuOpen = false; }
+          else if (state.launcherActive) { state.launcherActive = false; }
+          else state.nextSlideRequested = true;
+        } else if (i == 1) {
+          if (state.volOsdUntilMs > millis()) { state.volOsdUntilMs = 0; state.volOsdMode = 1; state.volOsdChan = (state.volOsdChan + 1) % 4; state.volOsdUntilMs = millis() + 60000UL; }
+          else if (state.menuOpen) execMenuAction();
+          else if (state.launcherActive) execLauncherIcon(state.launcherIdx);
+          else { state.launcherActive = true; state.launcherIdx = 0; state.launcherLastActMs = millis(); }
+        } else if (i == 2) {
+          state.menuOpen = !state.menuOpen; state.menuLevel = 0; state.menuSub = 0; state.menuIdx = 0;
+        } else if (i == 3 || i == 4) {
+          int dir = (i == 3) ? -1 : 1;
+          if (state.menuOpen) { uint8_t mc = getMenuCount(); state.menuIdx = (state.menuIdx + mc + dir) % mc; }
+          else if (state.launcherActive) { state.launcherIdx = (state.launcherIdx + 9 + dir) % 9; state.launcherLastActMs = millis(); }
+          else adjustVolumeStep(i == 3 ? 5 : -5);
+        }
+      }
+    }
+  }
+
+
   static unsigned long lastTouchMs = 0; uint8_t tCell = 0;
   if (millis() - lastTouchMs > 350 && readTouchCell(tCell)) {
     lastTouchMs = millis(); state.launcherLastActMs = millis();
@@ -897,8 +1004,10 @@ void updateUiInputsFast() {
     }
   }
 
+  if (cfg.btn5Mode) { irqDownMs = 0; irqClickCount = 0; }
   if (irqDownMs > 0 && (millis() - irqDownMs >= 1800)) {
     irqDownMs = 0; irqClickCount = 0; state.menuLastActMs = millis();
+    if (cfg.cleanBootMode) { switchCleanBootRadio(); return; }
     if (state.launcherActive) execLauncherIcon(state.launcherIdx);
     else if (!state.menuOpen) { state.menuOpen = true; state.menuLevel = 0; state.menuSub = 0; state.menuIdx = 0; }
     else execMenuAction();
@@ -945,7 +1054,24 @@ void updateSlowSensorsAndGps() {
     }
   }
   static unsigned long lastSensMs = 0;
-  if (millis() - lastSensMs >= 5000) { lastSensMs = millis(); readLocalWeatherSensors(); readPowerSensors(); }
+  if (millis() - lastSensMs >= 5000) {
+    lastSensMs = millis();
+    readLocalWeatherSensors();
+    readPowerSensors();
+    // Контроль срока актуальности метеоданных внешних узлов (по умолчанию 30 + 1 = 31 мин)
+    unsigned long nowM = millis();
+    for (auto &n : state.loraNodes) {
+      if (n.lastMeteoMs == 0) continue;
+      uint32_t perMin = 30;
+      if (n.note.endsWith("м") && n.note.toInt() > 0) perMin = max(30L, n.note.toInt());
+      unsigned long maxAgeMs = (unsigned long)(perMin + 1) * 60000UL;
+      if (nowM - n.lastMeteoMs > maxAgeMs) {
+        n.temp = NAN; n.hum = NAN; n.press = NAN;
+        n.wind = NAN; n.light = NAN; n.liquid = NAN;
+        n.lastMeteoMs = 0;
+      }
+    }
+  }
 }
 
 void updateSensorsAndGps() {

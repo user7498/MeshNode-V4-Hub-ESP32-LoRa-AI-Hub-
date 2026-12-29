@@ -8,6 +8,75 @@
 #include <Adafruit_ST7789.h>
 #include <Adafruit_ST7735.h>
 #include "Config.h"
+
+class MeshGC9A01 : public Adafruit_GFX {
+public:
+  SPIClass* _spi; int8_t _cs, _dc, _rst;
+  MeshGC9A01(SPIClass* s, int8_t cs, int8_t dc, int8_t rst) : Adafruit_GFX(240, 240), _spi(s), _cs(cs), _dc(dc), _rst(rst) {}
+  void cmd(uint8_t c) { digitalWrite(_dc, LOW); digitalWrite(_cs, LOW); _spi->transfer(c); digitalWrite(_cs, HIGH); }
+  void dat(uint8_t d) { digitalWrite(_dc, HIGH); digitalWrite(_cs, LOW); _spi->transfer(d); digitalWrite(_cs, HIGH); }
+  void begin() {
+    pinMode(_cs, OUTPUT); digitalWrite(_cs, HIGH); pinMode(_dc, OUTPUT);
+    if (_rst >= 0) { pinMode(_rst, OUTPUT); digitalWrite(_rst, HIGH); delay(10); digitalWrite(_rst, LOW); delay(20); digitalWrite(_rst, HIGH); delay(120); }
+    _spi->beginTransaction(SPISettings(40000000, MSBFIRST, SPI_MODE0));
+    cmd(0xEF); cmd(0xEB); dat(0x14); cmd(0xFE); cmd(0xEF);
+    cmd(0xEB); dat(0x14); cmd(0x84); dat(0x40); cmd(0x85); dat(0xFF);
+    cmd(0x86); dat(0xFF); cmd(0x87); dat(0xFF); cmd(0x88); dat(0x0A);
+    cmd(0x89); dat(0x21); cmd(0x8A); dat(0x00); cmd(0x8B); dat(0x80);
+    cmd(0x8C); dat(0x01); cmd(0x8D); dat(0x01); cmd(0x8E); dat(0xFF);
+    cmd(0x8F); dat(0xFF); cmd(0xB6); dat(0x00); dat(0x20);
+    cmd(0x36); dat(0x48); cmd(0x3A); dat(0x05);
+    cmd(0x90); dat(0x08); dat(0x08); dat(0x08); dat(0x08);
+    cmd(0xBD); dat(0x06); cmd(0xBC); dat(0x00);
+    cmd(0xFF); dat(0x60); dat(0x01); dat(0x04);
+    cmd(0xC3); dat(0x13); cmd(0xC4); dat(0x13); cmd(0xC9); dat(0x22);
+    cmd(0xBE); dat(0x11); cmd(0xE1); dat(0x10); dat(0x0E);
+    cmd(0xDF); dat(0x21); dat(0x0C); dat(0x02);
+    cmd(0xF0); dat(0x45); dat(0x09); dat(0x08); dat(0x08); dat(0x26); dat(0x2A);
+    cmd(0xF1); dat(0x43); dat(0x70); dat(0x72); dat(0x36); dat(0x37); dat(0x6F);
+    cmd(0xF2); dat(0x45); dat(0x09); dat(0x08); dat(0x08); dat(0x26); dat(0x2A);
+    cmd(0xF3); dat(0x43); dat(0x70); dat(0x72); dat(0x36); dat(0x37); dat(0x6F);
+    cmd(0xED); dat(0x1B); dat(0x0B); cmd(0xAE); dat(0x77); cmd(0xCD); dat(0x63);
+    cmd(0xE8); dat(0x34);
+    cmd(0x62); dat(0x18); dat(0x0D); dat(0x71); dat(0xED); dat(0x70); dat(0x70);
+    dat(0x18); dat(0x0F); dat(0x71); dat(0xEF); dat(0x70); dat(0x70);
+    cmd(0x63); dat(0x18); dat(0x11); dat(0x71); dat(0xF1); dat(0x70); dat(0x70);
+    dat(0x18); dat(0x13); dat(0x71); dat(0xF3); dat(0x70); dat(0x70);
+    cmd(0x64); dat(0x28); dat(0x29); dat(0xF1); dat(0x01); dat(0xF1); dat(0x00); dat(0x07);
+    cmd(0x66); dat(0x3C); dat(0x00); dat(0xCD); dat(0x67); dat(0x45); dat(0x45); dat(0x10); dat(0x00); dat(0x00); dat(0x00);
+    cmd(0x67); dat(0x00); dat(0x3C); dat(0x00); dat(0x00); dat(0x00); dat(0x01); dat(0x54); dat(0x10); dat(0x32); dat(0x98);
+    cmd(0x74); dat(0x10); dat(0x85); dat(0x80); dat(0x00); dat(0x00); dat(0x4E); dat(0x00);
+    cmd(0x98); dat(0x3E); dat(0x07);
+    cmd(0x35); cmd(0x21); cmd(0x11); _spi->endTransaction();
+    delay(120);
+    _spi->beginTransaction(SPISettings(40000000, MSBFIRST, SPI_MODE0));
+    cmd(0x29); _spi->endTransaction();
+  }
+  void setAddrWindow(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1) {
+    cmd(0x2A); dat(x0 >> 8); dat(x0); dat(x1 >> 8); dat(x1);
+    cmd(0x2B); dat(y0 >> 8); dat(y0); dat(y1 >> 8); dat(y1);
+    cmd(0x2C);
+  }
+  void drawPixel(int16_t x, int16_t y, uint16_t color) override {
+    if (x < 0 || y < 0 || x >= _width || y >= _height) return;
+    _spi->beginTransaction(SPISettings(40000000, MSBFIRST, SPI_MODE0));
+    setAddrWindow(x, y, x, y);
+    digitalWrite(_dc, HIGH); digitalWrite(_cs, LOW);
+    _spi->transfer16(color);
+    digitalWrite(_cs, HIGH); _spi->endTransaction();
+  }
+  void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) override {
+    if (x >= _width || y >= _height || w <= 0 || h <= 0) return;
+    if (x < 0) { w += x; x = 0; } if (y < 0) { h += y; y = 0; }
+    if (x + w > _width) w = _width - x; if (y + h > _height) h = _height - y;
+    _spi->beginTransaction(SPISettings(40000000, MSBFIRST, SPI_MODE0));
+    setAddrWindow(x, y, x + w - 1, y + h - 1);
+    digitalWrite(_dc, HIGH); digitalWrite(_cs, LOW);
+    uint32_t tot = (uint32_t)w * (uint32_t)h;
+    while (tot--) _spi->transfer16(color);
+    digitalWrite(_cs, HIGH); _spi->endTransaction();
+  }
+};
 #include "NTP_Clock.h"
 extern SemaphoreHandle_t i2cMutex;
 enum SlideType {
@@ -18,8 +87,13 @@ enum SlideType {
   SLIDE_TRANS_ACLOCK_IN, SLIDE_TRANS_ACLOCK_OUT,
   SLIDE_TRANS_ALARM_IN, SLIDE_TRANS_ALARM_OUT, SLIDE_TRANS_TIMER_IN, SLIDE_TRANS_TIMER_OUT,
   SLIDE_TRANS_CAL_IN, SLIDE_TRANS_CAL_OUT, SLIDE_TRANS_LNC_IN, SLIDE_TRANS_LNC_OUT,
-  SLIDE_TRANS_MTX_IN, SLIDE_TRANS_MTX_OUT, SLIDE_TRANS_CHAT_IN, SLIDE_TRANS_CHAT_OUT
+  SLIDE_TRANS_MTX_IN, SLIDE_TRANS_MTX_OUT, SLIDE_TRANS_CHAT_IN, SLIDE_TRANS_CHAT_OUT,
+  SLIDE_TRANS_WTH_IN, SLIDE_TRANS_WTH_OUT, SLIDE_TRANS_NTP_IN, SLIDE_TRANS_NTP_OUT,
+  SLIDE_TRANS_LORA_IN, SLIDE_TRANS_LORA_OUT, SLIDE_TRANS_NODES_IN, SLIDE_TRANS_NODES_OUT,
+  SLIDE_TRANS_RADAR_IN, SLIDE_TRANS_RADAR_OUT, SLIDE_TRANS_BAT_IN, SLIDE_TRANS_BAT_OUT,
+  SLIDE_TRANS_WIFI_IN, SLIDE_TRANS_WIFI_OUT
 };
+
 String formatTimeHMBlink() {
   time_t t = getActiveLocalTime();
   bool secOn = ((millis() / 500UL) % 2 == 0);
@@ -91,32 +165,42 @@ void rebuildCarousel() {
     if (hasFace) carouselDeck.push_back({SLIDE_TRANS_CAL_OUT, -1, 0});
   }
   if (cfg.ntpScreenEnabled) {
-    if (hasFace) { carouselDeck.push_back({SLIDE_FACE, -1, 0}); carouselDeck.push_back({SLIDE_TRANS_MTX_IN, -1, 0}); }
+    if (hasFace) { carouselDeck.push_back({SLIDE_FACE, -1, 0}); carouselDeck.push_back({SLIDE_TRANS_NTP_IN, -1, 0}); }
     carouselDeck.push_back({SLIDE_NTP, -1, 0});
-    if (hasFace) carouselDeck.push_back({SLIDE_TRANS_MTX_OUT, -1, 0});
+    if (hasFace) carouselDeck.push_back({SLIDE_TRANS_NTP_OUT, -1, 0});
   }
+
   if (cfg.wifiSlideEnabled && cfg.radio24Mode < 2) {
-    if (hasFace) carouselDeck.push_back({SLIDE_FACE, -1, 0});
+    if (hasFace) { carouselDeck.push_back({SLIDE_FACE, -1, 0}); carouselDeck.push_back({SLIDE_TRANS_WIFI_IN, -1, 0}); }
     carouselDeck.push_back({SLIDE_WIFI, -1, 0});
+    if (hasFace) carouselDeck.push_back({SLIDE_TRANS_WIFI_OUT, -1, 0});
   }
+
   if (cfg.batSlideEnabled) {
-    if (hasFace) carouselDeck.push_back({SLIDE_FACE, -1, 0});
+    if (hasFace) { carouselDeck.push_back({SLIDE_FACE, -1, 0}); carouselDeck.push_back({SLIDE_TRANS_BAT_IN, -1, 0}); }
     carouselDeck.push_back({SLIDE_BATTERY, -1, 0});
+    if (hasFace) carouselDeck.push_back({SLIDE_TRANS_BAT_OUT, -1, 0});
   }
+
   if (cfg.nodesListSlideEnabled && !state.loraNodes.empty()) {
-    if (hasFace) carouselDeck.push_back({SLIDE_FACE, -1, 0});
+    if (hasFace) { carouselDeck.push_back({SLIDE_FACE, -1, 0}); carouselDeck.push_back({SLIDE_TRANS_NODES_IN, -1, 0}); }
     carouselDeck.push_back({SLIDE_NODES_LIST, -1, 0});
+    if (hasFace) carouselDeck.push_back({SLIDE_TRANS_NODES_OUT, -1, 0});
   }
+
   if (cfg.loraInfoSlideEnabled && cfg.loraEnabled) {
-    if (hasFace) carouselDeck.push_back({SLIDE_FACE, -1, 0});
+    if (hasFace) { carouselDeck.push_back({SLIDE_FACE, -1, 0}); carouselDeck.push_back({SLIDE_TRANS_LORA_IN, -1, 0}); }
     carouselDeck.push_back({SLIDE_LORA_INFO, -1, 0});
+    if (hasFace) carouselDeck.push_back({SLIDE_TRANS_LORA_OUT, -1, 0});
   }
 
   if (cfg.analogClockScreenEnabled) {
-    if (hasFace) carouselDeck.push_back({SLIDE_FACE, -1, 0});
+    if (hasFace) { carouselDeck.push_back({SLIDE_FACE, -1, 0}); carouselDeck.push_back({SLIDE_TRANS_ACLOCK_IN, -1, 0}); }
     carouselDeck.push_back({SLIDE_ANALOG_CLOCK, -1, 0});
+    if (hasFace) carouselDeck.push_back({SLIDE_TRANS_ACLOCK_OUT, -1, 0});
   }
-  if (hasFace) { carouselDeck.push_back({SLIDE_FACE, -1, 0}); carouselDeck.push_back({SLIDE_TRANS_MTX_IN, -1, 1}); }
+
+  size_t wStart = carouselDeck.size();
   if (cfg.sensorBaroModel > 0 || cfg.sensorHumModel > 0 || cfg.sensorDs18Pin > 0 || cfg.sensorLightModel > 0 || cfg.sensorWindModel > 0 || cfg.sensorLiqModel > 0) {
     carouselDeck.push_back({SLIDE_HOME, -1, 0});
   }
@@ -132,7 +216,12 @@ void rebuildCarousel() {
   for (size_t i = 0; i < state.loraNodes.size(); i++) {
     if (state.loraNodes.at(i).selectedForScreen && !state.loraNodes.at(i).isIgnored && !state.loraNodes.at(i).isImported) carouselDeck.push_back({SLIDE_LORA, (int)i, 0});
   }
-  if (hasFace) carouselDeck.push_back({SLIDE_TRANS_MTX_OUT, -1, 1});
+  if (carouselDeck.size() > wStart && hasFace) {
+    carouselDeck.insert(carouselDeck.begin() + wStart, {SLIDE_TRANS_WTH_IN, -1, 0});
+    carouselDeck.insert(carouselDeck.begin() + wStart, {SLIDE_FACE, -1, 0});
+    carouselDeck.push_back({SLIDE_TRANS_WTH_OUT, -1, 0});
+  }
+
   if (cfg.matrixStatusScreenEnabled) {
     if (hasFace) { carouselDeck.push_back({SLIDE_FACE, -1, 0}); carouselDeck.push_back({SLIDE_TRANS_DOWN, -1, 1}); }
     carouselDeck.push_back({SLIDE_MATRIX_STATUS, -1, 0});
@@ -143,9 +232,11 @@ void rebuildCarousel() {
     carouselDeck.push_back({SLIDE_MAP, -1, 0});
   }
   if (cfg.radarScreenEnabled) {
-    if (hasFace) carouselDeck.push_back({SLIDE_FACE, -1, 0});
+    if (hasFace) { carouselDeck.push_back({SLIDE_FACE, -1, 0}); carouselDeck.push_back({SLIDE_TRANS_RADAR_IN, -1, 0}); }
     carouselDeck.push_back({SLIDE_RADAR, -1, 0});
+    if (hasFace) carouselDeck.push_back({SLIDE_TRANS_RADAR_OUT, -1, 0});
   }
+
   if (cfg.chatScreenEnabled) {
     if (hasFace) { carouselDeck.push_back({SLIDE_FACE, -1, 0}); carouselDeck.push_back({SLIDE_TRANS_CHAT_IN, -1, 0}); }
     carouselDeck.push_back({SLIDE_CHAT, -1, 0});
@@ -176,10 +267,10 @@ void pickNextSystemMessage() {
   } else if (roll == 3 && state.unreadMeshMsg) {
     curSysMsgLine1 = "Новое сообщение"; curSysMsgLine2 = "LoRa / MQTT чат"; curSysMsgIco16 = 13;
   } else if (roll == 4 && state.timerRunning && state.timerRemainingSec > 0) {
-    char tb[SZ_32]; snprintf(tb, sizeof(tb), "%02u:%02u", state.timerRemainingSec / 60, state.timerRemainingSec % 60);
+    char tb[SZ_32]; snprintf(tb, sizeof(tb), "Осталось %02u:%02u", state.timerRemainingSec / 60, state.timerRemainingSec % 60);
     curSysMsgLine1 = "Таймер активен"; curSysMsgLine2 = String(tb); curSysMsgIco16 = 9;
   } else if (roll == 5 && cfg.alarmEnabled) {
-    char ab[SZ_32]; snprintf(ab, sizeof(ab), "%02u:%02u", cfg.alarmHour, cfg.alarmMin);
+    char ab[SZ_32]; snprintf(ab, sizeof(ab), "Установлен %02u:%02u", cfg.alarmHour, cfg.alarmMin);
     curSysMsgLine1 = "Будильник"; curSysMsgLine2 = String(ab); curSysMsgIco16 = 8;
   } else if (roll == 6 && state.pressTrend != 0) {
     curSysMsgLine1 = "Давление"; curSysMsgLine2 = (state.pressTrend == 1) ? "поднялось" : "упало";
@@ -210,18 +301,24 @@ void nextCarouselSlide() {
   if (!carouselDeck.empty()) currentSlideIndex = (currentSlideIndex + 1) % carouselDeck.size();
   lastSlideSwitchMs = millis(); state.diagLedTarget = -1; state.diagLedIsErr = false;
   SlideItem cur = carouselDeck.at(currentSlideIndex);
-  if (cur.type == SLIDE_NTP || cur.type == SLIDE_HOME || cur.type == SLIDE_NET || cur.type == SLIDE_LORA) { lastSolidType = cur.type; lastSolidNode = cur.loraNodeIdx; }
+  if (cur.type == SLIDE_WIFI || cur.type == SLIDE_LORA_INFO || cur.type == SLIDE_NTP || cur.type == SLIDE_HOME || cur.type == SLIDE_EXT_SENSOR || cur.type == SLIDE_NET || cur.type == SLIDE_LORA) { lastSolidType = cur.type; lastSolidNode = cur.loraNodeIdx; }
   if (cur.type == SLIDE_NTP) ntpSlideVisitCnt++;
   unsigned long baseDur = (cfg.carouselSec == 0) ? random(3000, 15001) : ((unsigned long)cfg.carouselSec * 1000UL);
   if (cur.type == SLIDE_STATUS) { currentSlideDurationMs = baseDur; pickNextSystemMessage(); }
   else if (cur.type == SLIDE_TRANS_DOWN || cur.type == SLIDE_TRANS_UP) currentSlideDurationMs = 1800UL;
-  else if (cur.type == SLIDE_TRANS_CLOCK_IN || cur.type == SLIDE_TRANS_CLOCK_OUT) currentSlideDurationMs = 1500UL;
+  else if (cur.type == SLIDE_TRANS_CLOCK_IN || cur.type == SLIDE_TRANS_CLOCK_OUT || cur.type == SLIDE_TRANS_ACLOCK_IN || cur.type == SLIDE_TRANS_ACLOCK_OUT) currentSlideDurationMs = 1500UL;
   else if (cur.type == SLIDE_TRANS_ALARM_IN || cur.type == SLIDE_TRANS_ALARM_OUT) currentSlideDurationMs = 1500UL;
   else if (cur.type == SLIDE_TRANS_TIMER_IN || cur.type == SLIDE_TRANS_TIMER_OUT) currentSlideDurationMs = 1500UL;
   else if (cur.type == SLIDE_TRANS_CAL_IN || cur.type == SLIDE_TRANS_CAL_OUT) currentSlideDurationMs = 2600UL;
   else if (cur.type == SLIDE_TRANS_LNC_IN || cur.type == SLIDE_TRANS_LNC_OUT) currentSlideDurationMs = 2800UL;
-  else if (cur.type == SLIDE_TRANS_MTX_IN) { currentSlideDurationMs = 2100UL; if (cur.variant == 0) { mtxEye0 = random(0, 2); mtxEye1 = 1 - mtxEye0; } SlideItem nxt = carouselDeck.at((currentSlideIndex + 1) % carouselDeck.size()); mtxTargetType = nxt.type; mtxTargetNode = nxt.loraNodeIdx; }
-  else if (cur.type == SLIDE_TRANS_MTX_OUT) { currentSlideDurationMs = 2200UL; mtxTargetType = lastSolidType; mtxTargetNode = lastSolidNode; }
+  else if (cur.type == SLIDE_TRANS_MTX_IN || cur.type == SLIDE_TRANS_WTH_IN) { currentSlideDurationMs = 2100UL; if (cur.variant == 0) { mtxEye0 = random(0, 2); mtxEye1 = 1 - mtxEye0; } SlideItem nxt = carouselDeck.at((currentSlideIndex + 1) % carouselDeck.size()); mtxTargetType = nxt.type; mtxTargetNode = nxt.loraNodeIdx; }
+  else if (cur.type == SLIDE_TRANS_MTX_OUT || cur.type == SLIDE_TRANS_WTH_OUT) { currentSlideDurationMs = 2100UL; mtxTargetType = lastSolidType; mtxTargetNode = lastSolidNode; }
+  else if (cur.type == SLIDE_TRANS_NTP_IN || cur.type == SLIDE_TRANS_NTP_OUT) currentSlideDurationMs = 2200UL;
+  else if (cur.type == SLIDE_TRANS_LORA_IN || cur.type == SLIDE_TRANS_LORA_OUT) currentSlideDurationMs = 3200UL;
+  else if (cur.type == SLIDE_TRANS_NODES_IN || cur.type == SLIDE_TRANS_NODES_OUT) currentSlideDurationMs = 2800UL;
+  else if (cur.type == SLIDE_TRANS_RADAR_IN || cur.type == SLIDE_TRANS_RADAR_OUT) currentSlideDurationMs = 2600UL;
+  else if (cur.type == SLIDE_TRANS_BAT_IN || cur.type == SLIDE_TRANS_BAT_OUT) currentSlideDurationMs = 2400UL;
+  else if (cur.type == SLIDE_TRANS_WIFI_IN || cur.type == SLIDE_TRANS_WIFI_OUT) currentSlideDurationMs = 3200UL;
   else if (cur.type == SLIDE_TRANS_CHAT_IN || cur.type == SLIDE_TRANS_CHAT_OUT) currentSlideDurationMs = 1700UL;
   else currentSlideDurationMs = baseDur;
 }
@@ -252,16 +349,35 @@ void updateRoboEyesPhysics() {
   eyeCurX += (eyeTgtX - eyeCurX) * ma; eyeCurY += (eyeTgtY - eyeCurY) * ma; eyeCurH += (eyeTgtH - eyeCurH) * ba;
 }
 void initDisplays() {
-  if (cfg.loraVextPin > 0 && cfg.loraVextPin < 49) { pinMode(cfg.loraVextPin, OUTPUT); digitalWrite(cfg.loraVextPin, LOW); delay(40); }
-  else { pinMode(36, OUTPUT); digitalWrite(36, LOW); delay(40); }
+  uint8_t vPin = (cfg.loraVextPin > 0 && cfg.loraVextPin < 49) ? cfg.loraVextPin : 36;
+  pinMode(vPin, OUTPUT); digitalWrite(vPin, LOW); delay(90);
   bool wire0Inited = false;
+  if (cfg.cleanBootMode && cfg.intOledSda == 0) {
+#if CONFIG_IDF_TARGET_ESP32S3
+    uint8_t sda = 17, scl = 18, rst = 21;
+#elif CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32H2
+    uint8_t sda = 8, scl = 9, rst = 0;
+#else
+    uint8_t sda = 21, scl = 22, rst = 0;
+#endif
+    if (rst > 0) { pinMode(rst, OUTPUT); digitalWrite(rst, LOW); delay(20); digitalWrite(rst, HIGH); delay(30); }
+    Wire.end(); Wire.begin(sda, scl);
+    Wire.beginTransmission(0x3C); bool f3c = (Wire.endTransmission() == 0);
+    Wire.beginTransmission(0x3D); bool f3d = (Wire.endTransmission() == 0);
+    if (f3c || f3d) { cfg.intOledSda = sda; cfg.intOledScl = scl; cfg.intOledRst = rst; cfg.internalOledEnabled = true; }
+  }
   if (cfg.intOledSda == 0 && cfg.sensorSdaPin > 0) { cfg.intOledSda = cfg.sensorSdaPin; cfg.intOledScl = cfg.sensorSclPin; }
   if (cfg.intOledRst == 0 && cfg.intOledSda == 17) cfg.intOledRst = 21;
   if (cfg.intOledSda > 0 && cfg.intOledScl > 0 && cfg.intOledSda != 255) {
-    if (cfg.intOledRst > 0 && cfg.intOledRst != 255) { pinMode(cfg.intOledRst, OUTPUT); digitalWrite(cfg.intOledRst, LOW); delay(20); digitalWrite(cfg.intOledRst, HIGH); delay(20); }
-    Wire.begin(cfg.intOledSda, cfg.intOledScl); Wire.setTimeOut(50);
-    Wire.beginTransmission(0x3C); bool has3C = (Wire.endTransmission() == 0);
-    Wire.beginTransmission(0x3D); bool has3D = (Wire.endTransmission() == 0);
+    if (cfg.intOledRst > 0 && cfg.intOledRst != 255) { pinMode(cfg.intOledRst, OUTPUT); digitalWrite(cfg.intOledRst, LOW); delay(20); digitalWrite(cfg.intOledRst, HIGH); delay(35); }
+    Wire.end(); Wire.begin(cfg.intOledSda, cfg.intOledScl); Wire.setTimeOut(50);
+    bool has3C = false, has3D = false;
+    for (int tryI2c = 0; tryI2c < 3; tryI2c++) {
+      Wire.beginTransmission(0x3C); has3C = (Wire.endTransmission() == 0);
+      Wire.beginTransmission(0x3D); has3D = (Wire.endTransmission() == 0);
+      if (has3C || has3D) break;
+      delay(40);
+    }
     wire0Inited = true;
     if (has3C || has3D) {
       intOled = new U8G2_SSD1306_128X64_NONAME_F_HW_I2C(U8G2_R0, cfg.intOledRst, cfg.intOledScl, cfg.intOledSda);
@@ -286,10 +402,14 @@ void initDisplays() {
     } else if (cfg.extDispChip == 3) {
       extSpi.begin(cfg.extDispSclSclk, -1, cfg.extDispSdaMosi, cfg.extDispCs);
       Adafruit_ST7735* t35 = new Adafruit_ST7735(&extSpi, cfg.extDispCs, cfg.extDispDc, cfg.extDispRst); t35->initR(INITR_BLACKTAB); t35->setRotation(1); extTft = t35;
+    } else if (cfg.extDispChip == 4) {
+      extSpi.begin(cfg.extDispSclSclk, -1, cfg.extDispSdaMosi, cfg.extDispCs);
+      MeshGC9A01* gc = new MeshGC9A01(&extSpi, cfg.extDispCs, cfg.extDispDc, cfg.extDispRst); gc->begin(); extTft = gc;
     } else {
       extSpi.begin(cfg.extDispSclSclk, -1, cfg.extDispSdaMosi, cfg.extDispCs);
       Adafruit_ST7789* t89 = new Adafruit_ST7789(&extSpi, cfg.extDispCs, cfg.extDispDc, cfg.extDispRst); t89->init(cfg.extDispW, cfg.extDispH); t89->setRotation(1); extTft = t89;
     }
+
   } else if (cfg.extDispBus == 3) Serial2.begin(115200, SERIAL_8N1, cfg.extDispSclSclk, cfg.extDispSdaMosi);
   ensureDefaultWeatherSrc();
   rebuildCarousel();
@@ -398,34 +518,49 @@ String formatDateDow(time_t t) {
 }
 void drawStaticContentU8g2(U8G2* d, SlideType tp, int nodeIdx) {
   if (tp == SLIDE_NTP) {
-    time_t tArr[4] = {
-      (getCurrentGpsEpoch() > 0) ? (getCurrentGpsEpoch() + cfg.gmtOffsetSec) : 0,
-      (getCurrentLoraEpoch() > 0) ? (getCurrentLoraEpoch() + cfg.gmtOffsetSec) : 0,
-      (getCurrentNetEpoch() > 0) ? (getCurrentNetEpoch() + cfg.gmtOffsetSec) : 0,
-      getActiveLocalTime()
-    };
-    const char* sNames[4] = { "GPS", "LoRa", "NTP", (cfg.uiLang == 1 ? "ME" : "Я") };
-    int actSrc = (getCurrentGpsEpoch() > 0) ? 0 : ((getCurrentLoraEpoch() > 0) ? 1 : ((getCurrentNetEpoch() > 0) ? 2 : 3));
-    unsigned long el = millis() - lastSlideSwitchMs;
-    int idxTop = (el / 3000UL) % 4, idxBot = (idxTop + 1) % 4;
     d->setFont(u8g2_font_6x12_t_cyrillic);
-    auto drawSrcRow = [&](int y, int idx) {
-      String ts = formatTimeHMS(tArr[idx]);
-      d->drawUTF8(2, y, ts.c_str());
-      int xS = 2 + d->getUTF8Width(ts.c_str());
-      if (idx == actSrc) d->drawTriangle(xS + 1, y - 7, xS + 1, y - 1, xS + 5, y - 4);
-      d->drawUTF8(xS + 7, y, sNames[idx]);
+    d->drawUTF8(0, 11, "NTP");
+    String hdrTm = "|" + formatTimeHMBlink();
+    d->drawUTF8(108 - d->getUTF8Width(hdrTm.c_str()), 11, hdrTm.c_str());
+    d->drawHLine(0, 13, 108);
+
+    time_t tArr[5]; const char* sNames[5]; int cnt = 0; int actIdx = -1;
+    auto pushSrc = [&](const char* nm, time_t ep, bool isAct) {
+      if (isAct && actIdx < 0) actIdx = cnt;
+      sNames[cnt] = nm; tArr[cnt] = ep; cnt++;
     };
-    drawSrcRow(19, idxTop);
-    d->drawHLine(0, 24, 108);
-    String pwr = (state.batPct >= 0 ? (String(state.batVolts, 2) + "V | ") : "") + String("USB:") + (state.usbPresent ? "ON" : "OFF");
-    pwr += " | Solar:" + String(state.solarPct > 5 ? "ON" : "OFF") + " | ExtBat:" + (state.extBatVolts > 1.0f ? (String(state.extBatVolts, 2) + "V") : "-.--V") + " | ";
-    int tw = d->getUTF8Width(pwr.c_str()); d->setClipWindow(0, 25, 108, 42);
-    int sh = (el > 400UL) ? (((el - 400UL) / 30UL) % tw) : 0;
-    d->drawUTF8(2 - sh, 38, pwr.c_str()); d->drawUTF8(2 - sh + tw, 38, pwr.c_str());
-    d->setMaxClipWindow(); d->drawHLine(0, 43, 108);
-    drawSrcRow(58, idxBot);
-  } else if (tp == SLIDE_HOME || tp == SLIDE_EXT_SENSOR || tp == SLIDE_NET || (tp == SLIDE_LORA && nodeIdx >= 0 && nodeIdx < (int)state.loraNodes.size())) {
+    pushSrc("GPS",  (getCurrentGpsEpoch() > 0)  ? (getCurrentGpsEpoch() + cfg.gmtOffsetSec)  : 0, getCurrentGpsEpoch() > 0);
+    pushSrc("LoRa", (getCurrentLoraEpoch() > 0) ? (getCurrentLoraEpoch() + cfg.gmtOffsetSec) : 0, getCurrentGpsEpoch() == 0 && getCurrentNetEpoch() == 0 && getCurrentLoraEpoch() > 0);
+    pushSrc("NTP",  (getCurrentNetEpoch() > 0)  ? (getCurrentNetEpoch() + cfg.gmtOffsetSec)  : 0, getCurrentGpsEpoch() == 0 && getCurrentNetEpoch() > 0);
+    if (state.ds3231Present || getCurrentRtcEpoch() > 0) {
+      pushSrc("RTC", (getCurrentRtcEpoch() > 0) ? (getCurrentRtcEpoch() + cfg.gmtOffsetSec) : 0, false);
+    }
+    pushSrc(cfg.uiLang == 1 ? "ME" : "Я", getActiveLocalTime(), actIdx < 0);
+
+    const int areaTop = 15, areaH = 49, rowH = 16;
+    int totH = cnt * rowH;
+    unsigned long el = millis() - lastSlideSwitchMs;
+    int scrollPx = (totH > areaH) ? ((int)((el * 11UL) / 1000UL) % totH) : 0;
+
+    d->setClipWindow(0, areaTop, 109, 64);
+    for (int pass = 0; pass < 2; pass++) {
+      for (int i = 0; i < cnt; i++) {
+        int yTop = areaTop + pass * totH + i * rowH - scrollPx;
+        if (yTop > 64 || yTop + rowH < areaTop) continue;
+        int yBase = yTop + 12;
+        d->drawUTF8(1, yBase, sNames[i]);
+        if (i == actIdx) {
+          int xA = 1 + d->getUTF8Width(sNames[i]) + 12;
+          d->drawTriangle(xA, yBase - 8, xA, yBase, xA + 5, yBase - 4);
+        }
+        String ts = formatTimeHMS(tArr[i]);
+        d->drawUTF8(107 - d->getUTF8Width(ts.c_str()), yBase, ts.c_str());
+        d->drawHLine(0, yTop + rowH - 1, 108);
+      }
+    }
+    d->setMaxClipWindow();
+  }
+ else if (tp == SLIDE_HOME || tp == SLIDE_EXT_SENSOR || tp == SLIDE_NET || (tp == SLIDE_LORA && nodeIdx >= 0 && nodeIdx < (int)state.loraNodes.size())) {
     const char* zRu[6] = { "", "(дом) ", "(улица) ", "(внутри) ", "(снаружи) ", "(авто) " };
     const char* zEn[6] = { "", "(home) ", "(street) ", "(inside) ", "(outside) ", "(car) " };
     auto getZ = [&](uint8_t z) -> String { return (z < 6) ? String(cfg.uiLang == 1 ? zEn[z] : zRu[z]) : ""; };
@@ -441,7 +576,9 @@ void drawStaticContentU8g2(U8G2* d, SlideType tp, int nodeIdx) {
       int wIdx = (nodeIdx >= 0 && nodeIdx < (int)state.weatherSrc.size()) ? nodeIdx : 0;
       String cNm = (!state.weatherSrc.empty()) ? String(state.weatherSrc[wIdx].city) : String("Москва");
       cNm.trim(); if (cNm.length() == 0) cNm = "Сеть";
-      src = cNm;
+      const char* prNm[8] = {"Open-Meteo", "Яндекс", "WeatherAPI", "MET Norway", "Gismeteo", "OpenWeather", "Custom", "MSN"};
+      uint8_t pId = (!state.weatherSrc.empty() && state.weatherSrc[wIdx].provider < 8) ? state.weatherSrc[wIdx].provider : 0;
+      src = cNm + " " + String(prNm[pId]);
     }
 
  else {
@@ -454,6 +591,7 @@ void drawStaticContentU8g2(U8G2* d, SlideType tp, int nodeIdx) {
     String tm = "|" + formatTimeHMBlink();
     int tmW = d->getUTF8Width(tm.c_str()), winW = 106 - tmW;
     d->drawUTF8(108 - tmW, 11, tm.c_str());
+    unsigned long cSec = (state.net24ConnStartMs > 0) ? ((millis() - state.net24ConnStartMs) / 1000UL) : 0;
     String pref = (cfg.uiLang == 1) ? "Weather: " : "Погода: ";
     String fullS = pref + src;
     int fullW = d->getUTF8Width(fullS.c_str()), srcW = d->getUTF8Width(src.c_str());
@@ -544,8 +682,9 @@ void drawStaticContentU8g2(U8G2* d, SlideType tp, int nodeIdx) {
       d->setMaxClipWindow();
     };
     d->setFont(u8g2_font_6x12_t_cyrillic);
-    String tm = formatTimeHMBlink();
-    d->drawUTF8(108 - d->getUTF8Width(tm.c_str()), 11, tm.c_str());
+    String tm = "|" + formatTimeHMBlink();
+    int tmW = d->getUTF8Width(tm.c_str()), winW = 106 - tmW;
+    d->drawUTF8(108 - tmW, 11, tm.c_str());
     unsigned long cSec = (state.net24ConnStartMs > 0) ? ((millis() - state.net24ConnStartMs) / 1000UL) : 0;
     if (cfg.radio24Mode == 1) {
       bool advOn = (state.bleAdvUntilMs > millis());
@@ -597,9 +736,9 @@ void drawStaticContentU8g2(U8G2* d, SlideType tp, int nodeIdx) {
     bool extPwr = (state.usbPresent || state.batCharging || state.solarPct > 10);
     bool solOn = (state.solarPct > 10 && !state.usbPresent);
     d->setFont(u8g2_font_6x12_t_cyrillic);
-    String stB = extPwr ? (solOn ? "СОЛНЦЕ ⚡" : (state.batPct >= 100 ? "СЕТЬ 100%" : "ЗАРЯДКА")) : "ОТ АКБ";
+    String stB = extPwr ? (solOn ? "СОЛНЦЕ ⚡" : ((state.batPct >= 100 || state.batPct < 0) ? "СЕТЬ 100%" : "ЗАРЯДКА")) : "ОТ АКБ";
     d->drawUTF8(0, 11, stB.c_str());
-    String tm = formatTimeHMBlink();
+    String tm = "|" + formatTimeHMBlink();
     d->drawUTF8(108 - d->getUTF8Width(tm.c_str()), 11, tm.c_str());
     d->drawHLine(0, 14, 108);
     if (extPwr) {
@@ -615,7 +754,7 @@ void drawStaticContentU8g2(U8G2* d, SlideType tp, int nodeIdx) {
       for (int b = 0; b < bars; b++) d->drawBox(4 + b * 3, 22, 2, 7);
     }
     d->setFont(u8g2_font_7x14B_tr);
-    String bMain = (state.batPct >= 0) ? (String(state.batPct) + "% " + String(state.batVolts, 2) + "V") : "NO BAT";
+    String bMain = (state.batPct >= 0) ? (String(state.batPct) + "% " + String(state.batVolts, 2) + "V") : (extPwr ? "USB 5.0V" : "NO BAT");
     d->drawStr(31, 30, bMain.c_str());
     d->setFont(u8g2_font_5x7_t_cyrillic);
     bool alt3s = (((millis() - lastSlideSwitchMs) / 3000UL) % 2 == 1);
@@ -647,7 +786,7 @@ void drawStaticContentU8g2(U8G2* d, SlideType tp, int nodeIdx) {
   } else if (tp == SLIDE_NODES_LIST) {
     d->setFont(u8g2_font_6x12_t_cyrillic);
     d->drawUTF8(0, 11, cfg.uiLang == 1 ? "NODES" : "НОДЫ");
-    String tm = formatTimeHMBlink();
+    String tm = "|" + formatTimeHMBlink();
     d->drawUTF8(108 - d->getUTF8Width(tm.c_str()), 11, tm.c_str());
     d->drawHLine(0, 13, 108); d->drawVLine(54, 14, 50);
     std::vector<int> idx;
@@ -687,42 +826,49 @@ void drawStaticContentU8g2(U8G2* d, SlideType tp, int nodeIdx) {
       }
     }
   } else if (tp == SLIDE_LORA_INFO) {
-    d->setFont(u8g2_font_5x7_t_cyrillic);
-    d->drawStr(0, 8, "LoRa");
-    String tm = formatTimeHMBlink();
-    d->drawUTF8(108 - d->getUTF8Width(tm.c_str()), 8, tm.c_str());
-    d->drawHLine(0, 10, 108);
+    d->setFont(u8g2_font_6x12_t_cyrillic);
+    d->drawUTF8(0, 10, "LoRa");
+    String tm = "|" + formatTimeHMBlink();
+    d->drawUTF8(108 - d->getUTF8Width(tm.c_str()), 10, tm.c_str());
+    d->drawHLine(0, 12, 108);
     int onC = 0, totC = (int)state.loraNodes.size();
     for (const auto &nd : state.loraNodes) if (nd.lastSeen > 0 && (millis() - nd.lastSeen) <= 10800000UL) onC++;
     String cntS = "@" + String(onC) + "/" + String(totC);
-    d->drawStr(0, 19, cntS.c_str());
-    int xStart = d->getStrWidth(cntS.c_str()) + 2;
+    d->drawUTF8(0, 23, cntS.c_str());
     const char* rNames[] = {"CLIENT","CL_MUTE","ROUTER","RTR_LATE","REPEATER","TRACKER","SENSOR","TAK","CL_HID","LOST","TAK_TRK","RTR_CL"};
     String rl = (cfg.loraRole <= 11) ? rNames[cfg.loraRole] : "CLIENT";
-    int rx = xStart + max(0, (108 - xStart - (int)d->getStrWidth(rl.c_str())) / 2);
-    d->drawStr(rx, 19, rl.c_str());
+    d->drawUTF8(max(d->getUTF8Width(cntS.c_str()) + 3, 108 - d->getUTF8Width(rl.c_str())), 23, rl.c_str());
+    d->setClipWindow(0, 25, 108, 37);
     String nm = String(cfg.nodeLongName) + " (" + String(cfg.nodeShortName) + ")";
     int nw = d->getUTF8Width(nm.c_str());
-    int nx = (nw <= 108) ? (108 - nw) / 2 : -(int)((millis() / 60) % (nw + 20));
-    d->drawUTF8(nx, 29, nm.c_str());
-    String tpS = String(cfg.mqttTopic); tpS.replace("/#", ""); if (tpS.endsWith("/")) tpS.remove(tpS.length() - 1);
-    tpS += "/" + String(cfg.loraChanName);
-    int tw = d->getUTF8Width(tpS.c_str());
-    int tx = (tw <= 108) ? (108 - tw) / 2 : -(int)((millis() / 60) % (tw + 20));
-    d->drawUTF8(tx, 39, tpS.c_str());
-    char frB[32]; snprintf(frB, sizeof(frB), "%.3f (S%u/H%u)", cfg.loraFreq + cfg.loraFreqOffset, cfg.loraChanNum, cfg.loraHopLimit);
-    d->drawStr(max(0, (108 - (int)d->getStrWidth(frB)) / 2), 49, frB);
+    if (nw <= 108) d->drawUTF8((108 - nw) / 2, 35, nm.c_str());
+    else { int sh = ((millis() - lastSlideSwitchMs) / 45UL) % (nw + 18); d->drawUTF8(-sh, 35, nm.c_str()); d->drawUTF8(-sh + nw + 18, 35, nm.c_str()); }
+    d->setMaxClipWindow();
+    d->setClipWindow(0, 37, 108, 49);
+    bool showFreq = (((millis() - lastSlideSwitchMs) / 3000UL) % 2 == 1);
+    if (!showFreq) {
+      String tpS = String(cfg.mqttTopic); tpS.replace("/#", ""); if (tpS.endsWith("/")) tpS.remove(tpS.length() - 1);
+      tpS += "/" + String(cfg.loraChanName);
+      int tw = d->getUTF8Width(tpS.c_str());
+      if (tw <= 108) d->drawUTF8((108 - tw) / 2, 47, tpS.c_str());
+      else { int sh = ((millis() - lastSlideSwitchMs) / 45UL) % (tw + 18); d->drawUTF8(-sh, 47, tpS.c_str()); d->drawUTF8(-sh + tw + 18, 47, tpS.c_str()); }
+    } else {
+      char frB[32]; snprintf(frB, sizeof(frB), "%.3f (S%u/H%u)", cfg.loraFreq + cfg.loraFreqOffset, cfg.loraChanNum, cfg.loraHopLimit);
+      d->drawUTF8(max(0, (108 - d->getUTF8Width(frB)) / 2), 47, frB);
+    }
+    d->setMaxClipWindow();
     String pctS = String(state.loraAirUtilPct) + "%";
-    int pw = d->getStrWidth(pctS.c_str()), barW = 104 - pw;
-    d->drawFrame(0, 54, barW, 8);
+    int pw = d->getUTF8Width(pctS.c_str()), barW = 104 - pw;
+    d->drawFrame(0, 52, barW, 10);
     int fillW = constrain((barW - 2) * state.loraAirUtilPct / 100, 0, barW - 2);
-    if (fillW > 0) d->drawBox(1, 55, fillW, 6);
-    d->drawStr(barW + 3, 61, pctS.c_str());
+    if (fillW > 0) d->drawBox(1, 53, fillW, 8);
+    d->drawUTF8(barW + 3, 61, pctS.c_str());
   }
+
  else if (tp == SLIDE_CHAT) {
     d->setFont(u8g2_font_6x12_t_cyrillic); d->drawUTF8(0, 11, "ЧАТ");
     bool showHint = state.unreadMeshMsg && (((millis() - lastSlideSwitchMs) / 3500UL) % 2 == 1);
-    String rTag = showHint ? "2xPRG=проч" : formatTimeHMBlink();
+    String rTag = showHint ? "|2xPRG=проч" : ("|" + formatTimeHMBlink());
     d->drawUTF8(106 - d->getUTF8Width(rTag.c_str()), 11, rTag.c_str());
     d->drawHLine(0, 14, 106);
     if (state.chatHistory.empty()) d->drawUTF8(0, 38, "Нет сообщений");
@@ -988,8 +1134,28 @@ void renderLauncherPortalU8g2(U8G2* d, bool isOut, float rawP) {
   auto drawThickSeg = [&](int x1, int y1, int x2, int y2) {
     d->drawLine(x1, y1, x2, y2); d->drawLine(x1, y1 + 1, x2, y2 + 1);
   };
-  if (p < 0.18f) {
-    float t = p / 0.18f; int cy = (int)lroundf(32.0f + 4.0f * t);
+  auto drawClippedLine = [&](int x0, int y0, int x1, int y1) {
+    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    for (;;) {
+      if ((unsigned)x0 < 128U && (unsigned)y0 < 64U) d->drawPixel(x0, y0);
+      if (x0 == x1 && y0 == y1) break;
+      int e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+  };
+  auto drawSq1x1 = [&](float cx, float cy, float h, float ang) {
+    float c = cosf(ang), s = sinf(ang);
+    float px[4] = {-h, h, h, -h}, py[4] = {-h, -h, h, h};
+    int vx[4], vy[4];
+    for (int i = 0; i < 4; i++) { vx[i] = (int)lroundf(cx + px[i] * c - py[i] * s); vy[i] = (int)lroundf(cy + px[i] * s + py[i] * c); }
+    for (int i = 0; i < 4; i++) { int n = (i + 1) & 3; drawClippedLine(vx[i], vy[i], vx[n], vy[n]); }
+  };
+
+  if (p < 0.22f) {
+    float t = p / 0.22f; int cy = (int)lroundf(32.0f + 4.0f * t);
     if (t < 0.35f) {
       int h = max(2, (int)lroundf(26.0f * (1.0f - t / 0.35f)));
       d->drawRBox(24, cy - h / 2, 28, h, 1); d->drawRBox(76, cy - h / 2, 28, h, 1);
@@ -998,41 +1164,58 @@ void renderLauncherPortalU8g2(U8G2* d, bool isOut, float rawP) {
       drawThickSeg(24, cy, 38, cy - dy); drawThickSeg(38, cy - dy, 52, cy);
       drawThickSeg(76, cy, 90, cy - dy); drawThickSeg(90, cy - dy, 104, cy);
     }
-  } else if (p < 0.34f) {
-    float t = (p - 0.18f) / 0.16f;
-    int lx = (int)lroundf(38.0f + 12.0f * t), rx = (int)lroundf(90.0f - 12.0f * t);
-    drawThickSeg(lx - 14, 36, lx, 22); drawThickSeg(lx, 22, lx + 14, 36);
-    drawThickSeg(rx - 14, 36, rx, 22); drawThickSeg(rx, 22, rx + 14, 36);
-  } else if (p < 0.52f) {
-    float t = (p - 0.34f) / 0.18f;
-    int yTop = (int)lroundf(36.0f - 18.0f * t), ySide = (int)lroundf(22.0f + 10.0f * t);
-    int xBotL = (int)lroundf(36.0f + 28.0f * t), yBot = (int)lroundf(36.0f + 10.0f * t);
-    drawThickSeg(64, yTop, 50, ySide); drawThickSeg(50, ySide, xBotL, yBot);
-    drawThickSeg(64, yTop, 78, ySide); drawThickSeg(78, ySide, 128 - xBotL, yBot);
-  } else if (p < 0.58f) {
-    drawRotDiamond(d, 64.0f, 32.0f, 14.0f, 14.0f, 0.0f);
+  } else if (p < 0.50f) {
+    float t = (p - 0.22f) / 0.28f;
+    if (t < 0.55f) {
+      float st = t / 0.55f; int lx = (int)lroundf(38.0f + 12.0f * st), rx = (int)lroundf(90.0f - 12.0f * st);
+      drawThickSeg(lx - 14, 36, lx, 22); drawThickSeg(lx, 22, lx + 14, 36);
+      drawThickSeg(rx - 14, 36, rx, 22); drawThickSeg(rx, 22, rx + 14, 36);
+    } else {
+      float st = (t - 0.55f) / 0.45f;
+      int yTop = (int)lroundf(36.0f - 18.0f * st), ySide = (int)lroundf(22.0f + 10.0f * st);
+      int xBot = (int)lroundf(36.0f + 28.0f * st), yBot = (int)lroundf(36.0f + 10.0f * st);
+      drawThickSeg(64, yTop, 50, ySide); drawThickSeg(50, ySide, xBot, yBot);
+      drawThickSeg(64, yTop, 78, ySide); drawThickSeg(78, ySide, 128 - xBot, yBot);
+    }
   } else {
-    float t = constrain((p - 0.58f) / 0.42f, 0.0f, 1.0f);
-    float spin = min(1.0f, t / 0.72f) * 3.1415926f;
-    float rush = (t > 0.65f) ? powf((t - 0.65f) / 0.35f, 1.8f) : 0.0f;
-    float baseZoom = 1.0f + t * 4.5f, asp = 1.0f + rush * 1.0f;
-    const float rad[4] = {9.9f, 7.0f, 4.95f, 3.5f}, ang0[4] = {0.785398f, 0.0f, 0.785398f, 0.0f};
-    float irx = rad[3] * baseZoom * (1.0f + rush * 3.2f) * asp, iry = rad[3] * baseZoom * (1.0f + rush * 3.2f);
-    float ia = ang0[3] + spin, ca = cosf(ia), sa = sinf(ia);
-    drawLauncherU8g2(d); uint8_t* buf = d->getBufferPtr();
-    for (int y = 0; y < 64; y++) {
-      int idx = (y >> 3) * 128; float dy = (float)y - 32.0f;
-      for (int x = 0; x < 128; x++) {
-        float dx = (float)x - 64.0f;
-        if (fabsf(dx * ca + dy * sa) > irx || fabsf(-dx * sa + dy * ca) > iry) buf[idx + x] &= ~(1 << (y & 7));
+    float t = (p - 0.50f) / 0.50f;
+    const float initH[4] = {9.9f, 7.0f, 4.95f, 3.5f};
+    const float initAng[4] = {0.785398f, 0.0f, 0.785398f, 0.0f};
+    float zoom = powf(34.0f / initH[3], t);
+    float inRatio = min(1.0f, logf(zoom) / logf(32.0f / initH[3]));
+    float inH = initH[3] * zoom;
+    float inAng = initAng[3] + inRatio * 6.283185f;
+    drawLauncherU8g2(d);
+    if (inH <= 33.5f) {
+      uint8_t* buf = d->getBufferPtr();
+      static uint8_t snap[1024]; memcpy(snap, buf, 1024); memset(buf, 0, 1024);
+      float ca = cosf(inAng), sa = sinf(inAng);
+      float visH = min(32.0f, inH);
+      float imgSc = max(0.12f, visH / 32.0f);
+      float openFull = (inRatio > 0.85f) ? ((inRatio - 0.85f) / 0.15f) : 0.0f;
+      float clipHW = visH + (64.0f - visH) * openFull;
+      for (int y = 0; y < 64; y++) {
+        float dy = (float)y - 32.0f; uint8_t dMask = (uint8_t)(1U << (y & 7)); int dRow = (y >> 3) * 128;
+        for (int x = 0; x < 128; x++) {
+          float dx = (float)x - 64.0f;
+          if (fabsf(dx * ca + dy * sa) <= clipHW && fabsf(-dx * sa + dy * ca) <= visH) {
+            int sx = (int)lroundf(64.0f + dx / imgSc), sy = (int)lroundf(32.0f + dy / imgSc);
+            if ((unsigned)sx < 128U && (unsigned)sy < 64U) {
+              if (snap[(sy >> 3) * 128 + sx] & (uint8_t)(1U << (sy & 7))) buf[dRow + x] |= dMask;
+            }
+          }
+        }
+      }
+      for (int i = 0; i < 4; i++) {
+        float curH = initH[i] * zoom;
+        if (curH > 33.5f) continue;
+        float rEdge = min(1.0f, logf(zoom) / logf(32.0f / initH[i]));
+        float turns = (i % 2 == 0) ? 0.75f : 1.0f;
+        float curAng = initAng[i] + rEdge * 3.1415926f * turns;
+        if (curH >= 31.8f) drawSq1x1(64.0f, 31.5f, 31.5f, curAng);
+        else drawSq1x1(64.0f, 32.0f, curH, curAng);
       }
     }
-    for (int i = 0; i < 4; i++) {
-      float mul = (i == 3) ? (1.0f + rush * 3.2f) : (1.0f + rush * 5.0f);
-      float rx = rad[i] * baseZoom * mul * asp, ry = rad[i] * baseZoom * mul;
-      if (ry * 1.4142f <= 31.0f && rx * 1.4142f <= 63.0f) drawRotDiamond(d, 64.0f, 32.0f, rx * 1.4142f, ry * 1.4142f, ang0[i] + spin);
-    }
-
   }
 }
 
@@ -1131,6 +1314,9 @@ String fmtAnalogSlot(uint8_t fmt, const struct tm &ti) {
   else if (fmt == 6) snprintf(b, sizeof(b), "%04d", ti.tm_year + 1900);
   else if (fmt == 7) snprintf(b, sizeof(b), "%02d", ti.tm_mday);
   else if (fmt == 8) snprintf(b, sizeof(b), "%s", dRu[ti.tm_wday % 7]);
+  else if (fmt == 9) return fmtTemp(!isnan(state.netTemp) ? state.netTemp : state.homeTemp);
+  else if (fmt == 10) return fmtTemp(state.homeTemp) + "/" + fmtTemp(state.netTemp);
+  else if (fmt == 11) return (state.batPct >= 0) ? (String(state.batPct) + "%") : "USB";
   return String(b);
 }
 
@@ -1181,18 +1367,27 @@ void drawMapOrRadarU8g2(U8G2* d, bool isRadar) {
   d->setFont(u8g2_font_5x7_t_cyrillic);
   float hdRad = state.headingValid ? (-state.curHeadingDeg * 0.0174533f) : 0.0f;
   float cosH = cosf(hdRad), sinH = sinf(hdRad);
+  float scM = isRadar ? (float)max((uint16_t)100, cfg.radarScaleM) : ((cfg.mapSnapScaleM > 50) ? (float)cfg.mapSnapScaleM : (float)max((uint16_t)100, cfg.radarScaleM));
+  String scStr = (scM >= 1000.0f) ? (String((int)(scM / 1000.0f)) + "км") : (String((int)scM) + "м");
+  String hdrLeft = isRadar ? ("РАДАР " + scStr) : String("КАРТА");
+  String tm = "|" + formatTimeHMBlink();
+  d->drawUTF8(1, 7, hdrLeft.c_str());
+  d->drawUTF8(128 - d->getUTF8Width(tm.c_str()), 7, tm.c_str());
+  char coordBuf[40]; snprintf(coordBuf, sizeof(coordBuf), "%s:%.5f|%.5f", state.gpsHasFix ? "GPS" : "РУЧН", state.curLat, state.curLon);
+  d->drawUTF8(1, 63, coordBuf);
   if (!isRadar) {
-    char hdr[40]; snprintf(hdr, sizeof(hdr), "%s:%.6f|%.6f", state.gpsHasFix ? "GPS" : "РУЧН", state.curLat, state.curLon);
-    d->drawUTF8(1, 7, hdr); d->drawFrame(0, 9, 128, 46);
+    d->drawFrame(0, 9, 128, 46);
     static uint8_t mapMono[682]; static bool mapLoaded = false; static unsigned long lastMapChk = 0;
     if (!mapLoaded || millis() - lastMapChk > 1500UL) {
       lastMapChk = millis();
-      if (LittleFS.exists("/maps/tile.bin")) {
-        File mf = LittleFS.open("/maps/tile.bin", FILE_READ);
+      fs::FS* fs = getFlashFs();
+      if (fs && fs->exists("/maps/tile.bin")) {
+        File mf = fs->open("/maps/tile.bin", FILE_READ);
         if (mf && mf.size() >= 682) { mf.read(mapMono, 682); mapLoaded = true; }
         if (mf) mf.close();
       }
     }
+
     if (mapLoaded) {
       for (int y = 0; y < 44; y++) for (int x = 0; x < 124; x++) {
         int bitIdx = y * 124 + x;
@@ -1200,7 +1395,6 @@ void drawMapOrRadarU8g2(U8G2* d, bool isRadar) {
       }
     }
     int cx = 64, cy = 32;
-    float scM = (cfg.mapSnapScaleM > 50) ? (float)cfg.mapSnapScaleM : (float)max((uint16_t)100, cfg.radarScaleM);
     for (const auto &n : state.loraNodes) {
       if (n.isImported || (fabs(n.lat) < 0.1 && fabs(n.lon) < 0.1)) continue;
       float dyM = (float)((n.lat - state.curLat) * 111320.0), dxM = (float)((n.lon - state.curLon) * 111320.0 * cos(state.curLat * 0.0174533));
@@ -1214,20 +1408,27 @@ void drawMapOrRadarU8g2(U8G2* d, bool isRadar) {
     }
     d->setDrawColor(0); d->drawBox(cx - 5, cy - 1, 11, 3); d->drawBox(cx - 1, cy - 5, 3, 11);
     d->setDrawColor(1); d->drawHLine(cx - 4, cy, 9); d->drawVLine(cx, cy - 4, 9);
-    String mSc = (scM >= 1000.0f) ? (String((int)(scM / 1000.0f)) + "км") : (String((int)scM) + "м");
-    d->drawUTF8(1, 63, ("КАРТА " + mSc).c_str());
-    String tm = formatTimeHMBlink();
-    d->drawUTF8(128 - d->getUTF8Width(tm.c_str()), 63, tm.c_str());
   } else {
-    int cx = 64, cy = 32, r = 29;
+    int cx = 64, cy = 32, r = 20;
     d->drawCircle(cx, cy, r); d->drawCircle(cx, cy, r / 2);
     d->drawHLine(cx - 3, cy, 7); d->drawVLine(cx, cy - 3, 7);
+    // 24 градусные точки-деления снаружи крайнего круга (каждые 15°), вписанные в границы экрана
+    for (int deg = 0; deg < 360; deg += 15) {
+      float a = hdRad + deg * 0.0174533f;
+      int tx = cx + (int)lroundf(sinf(a) * (r + 3));
+      int ty = cy - (int)lroundf(cosf(a) * (r + 3));
+      if (tx >= 1 && tx <= 126 && ty >= 9 && ty <= 54) d->drawPixel(tx, ty);
+    }
+    // Стороны света С В Ю З на внешнем круге (при отсутствии движения Север строго сверху)
     const char* dirs[4] = {"С", "В", "Ю", "З"};
     for (int i = 0; i < 4; i++) {
       float a = hdRad + i * 1.570796f;
-      d->drawUTF8(cx + (int)lroundf(sinf(a) * (r - 5)) - 2, cy - (int)lroundf(cosf(a) * (r - 5)) + 3, dirs[i]);
+      int lx = cx + (int)lroundf(sinf(a) * r) - 2;
+      int ly = cy - (int)lroundf(cosf(a) * r) + 3;
+      d->setDrawColor(0); d->drawBox(lx - 1, ly - 6, 7, 7);
+      d->setDrawColor(1); d->drawUTF8(lx, ly, dirs[i]);
     }
-    float maxR = (float)max((uint16_t)100, cfg.radarScaleM);
+    // Ноды без текстовых подписей: 1px чёрный ореол, для избранных (isFavorite) +1px белый ореол
     for (const auto &n : state.loraNodes) {
       if (fabs(n.lat) < 0.1 && fabs(n.lon) < 0.1) continue;
       if (cfg.radarFilter == 1 && n.via != "LoRa") continue;
@@ -1235,20 +1436,545 @@ void drawMapOrRadarU8g2(U8G2* d, bool isRadar) {
       float dyM = (float)((n.lat - state.curLat) * 111320.0);
       float dxM = (float)((n.lon - state.curLon) * 111320.0 * cos(state.curLat * 0.0174533));
       float rx = dxM * cosH - dyM * sinH, ry = dxM * sinH + dyM * cosH;
-      float dist = sqrtf(rx * rx + ry * ry), rr = min((float)r, (dist / maxR) * (float)r);
+      float dist = sqrtf(rx * rx + ry * ry), rr = min((float)r, (dist / scM) * (float)r);
       float ang = atan2f(rx, ry);
       int px = cx + (int)lroundf(sinf(ang) * rr), py = cy - (int)lroundf(cosf(ang) * rr);
-      d->drawDisc(px, py, 2);
-      String nm = (n.aliasName.length() > 0) ? n.aliasName : n.shortName;
-      d->drawUTF8(constrain(px + 3, 1, 106), constrain(py + 3, 8, 62), nm.substring(0, 4).c_str());
+      if (n.isFavorite) {
+        d->setDrawColor(1); d->drawCircle(px, py, 4);
+      }
+      d->setDrawColor(0); d->drawDisc(px, py, 3);
+      d->setDrawColor(1); d->drawDisc(px, py, 2);
     }
-    d->drawStr(0, 63, formatTimeHMBlink().c_str());
-    String sc = (cfg.radarScaleM >= 1000) ? (String(cfg.radarScaleM / 1000) + "км") : (String(cfg.radarScaleM) + "м");
-    d->drawUTF8(128 - d->getUTF8Width(sc.c_str()), 63, sc.c_str());
+  }
+}
+
+void drawCleanBootU8g2(U8G2* d) {
+  d->clearBuffer();
+  d->setFont(u8g2_font_6x12_t_cyrillic);
+  d->drawUTF8(0, 10, "Чистый старт");
+  String tm = "|" + formatTimeHMBlink();
+  d->drawUTF8(128 - d->getUTF8Width(tm.c_str()), 10, tm.c_str());
+  d->drawHLine(0, 12, 128);
+  bool isBle = (cfg.radio24Mode == 1);
+  String wfNm = "Mesh_Setup_" + String(cfg.nodeShortName);
+  d->drawUTF8(0, 23, (String(!isBle ? ">[●] " : " [ ] ") + "Wi-Fi: " + wfNm).c_str());
+  d->setFont(u8g2_font_5x7_t_cyrillic);
+  d->drawUTF8(18, 31, "IP: 192.168.4.1 (без пароля)");
+  uint64_t m = ESP.getEfuseMac();
+  char mb[24]; snprintf(mb, sizeof(mb), "%02X:%02X:%02X:%02X:%02X:%02X", (uint8_t)m, (uint8_t)(m>>8), (uint8_t)(m>>16), (uint8_t)(m>>24), (uint8_t)(m>>32), (uint8_t)(m>>40));
+  d->drawUTF8(0, 40, (String(isBle ? ">[●] " : " [ ] ") + "BLE: Mesh_" + String(cfg.nodeShortName) + " " + String(mb).substring(9)).c_str());
+  String scr = !isBle
+    ? "Подключитесь к Wi-Fi без пароля и откройте в браузере 192.168.4.1, где можно полностью настроить плату | По кабелю Type-C (115200) в Serial USB Terminal (телефон), Мониторе порта Arduino IDE или PuTTY (ПК) отправьте команду: wifi ИМЯ ПАРОЛЬ для подключения к роутеру и доступа/настройки с любого устройства   "
+    : "Установите Serial Bluetooth Terminal (Android) или Bluefruit Connect (iOS), подключитесь по BLE (NUS) и отправьте команду: wifi ИМЯ ПАРОЛЬ | По кабелю Type-C (115200) в Serial USB Terminal, Arduino IDE или PuTTY (ПК): wifi ИМЯ ПАРОЛЬ для подключения к роутеру и доступа/настройки с любого устройства   ";
+  int tw = d->getUTF8Width(scr.c_str());
+  int sh = (millis() / 38UL) % max(1, tw);
+  d->setClipWindow(0, 43, 128, 53);
+  d->drawUTF8(2 - sh, 51, scr.c_str());
+  d->drawUTF8(2 - sh + tw, 51, scr.c_str());
+  d->setMaxClipWindow();
+  d->drawHLine(0, 54, 128);
+  d->drawUTF8(2, 63, "PRG: Удерж=Переключить");
+}
+
+void drawVolumeOsdU8g2(U8G2* d) {
+  d->clearBuffer(); d->drawRFrame(1, 1, 126, 62, 5);
+  d->setFont(u8g2_font_6x12_t_cyrillic);
+  if (state.volOsdMode == 0) {
+    d->drawUTF8(14, 16, "ОБЩАЯ ГРОМКОСТЬ");
+    d->drawRFrame(12, 24, 104, 16, 3);
+    d->drawBox(15, 27, (cfg.audioVolPct * 98) / 100, 10);
+    String pct = String(cfg.audioVolPct) + "% (LNC=Каналы)";
+    d->drawUTF8((128 - d->getUTF8Width(pct.c_str())) / 2, 55, pct.c_str());
+  } else {
+    const char* nm[4] = { "Буд", "Сис", "ИИ", "Муз" };
+    uint8_t vl[4] = { cfg.volAlarmPct, cfg.volSysPct, cfg.volAiPct, cfg.volMusicPct };
+    bool blink = ((millis() / 300UL) % 2 == 0);
+    d->setFont(u8g2_font_5x7_t_cyrillic);
+    d->drawUTF8(8, 11, "МИКШЕР (LNC=Канал)");
+    for (int i = 0; i < 4; i++) {
+      int x = 8 + i * 29, bh = (vl[i] * 30) / 100;
+      d->drawFrame(x + 4, 15, 12, 32);
+      if (i != state.volOsdChan || blink) d->drawBox(x + 6, 45 - bh, 8, bh);
+      d->drawUTF8(x + 2, 56, nm[i]);
+    }
+  }
+}
+
+void renderWeatherStormU8g2(U8G2* d, bool isOut, float rawP) {
+  float p = isOut ? (1.0f - rawP) : rawP;
+  auto drawDrop = [&](int cx, int cy, float sc) {
+    int r = max(1, (int)lroundf(10.0f * sc));
+    d->drawDisc(cx, cy + r / 2, r);
+    d->drawTriangle(cx - r, cy + r / 2, cx + r, cy + r / 2, cx, cy - r - r / 2);
+  };
+  if (p < 0.25f) {
+    float t = p / 0.25f;
+    drawDrop(38, 32 + (int)lroundf(t * 6.0f), 1.0f - 0.15f * t);
+    drawDrop(90, 32 + (int)lroundf(t * 6.0f), 1.0f - 0.15f * t);
+  } else if (p < 0.65f) {
+    float t = (p - 0.25f) / 0.40f;
+    float sc = max(0.18f, 0.85f * (1.0f - t * 0.78f));
+    int fall = (int)lroundf(t * 48.0f);
+    for (int k = 0; k < 14; k++) {
+      int bx = ((k * 37 + 19) % 140) - 6;
+      int by = (((k * 29 + fall) % 76) - 6);
+      int dx = (int)lroundf(64.0f + (bx - 64.0f) * (1.25f - t * 0.25f));
+      if (sc > 0.32f) drawDrop(dx, by, sc);
+      else d->drawLine(dx, by, dx - 1, by + 4);
+    }
+    if (t > 0.35f) {
+      int cy = (int)lroundf(-10.0f + ((t - 0.35f) / 0.65f) * 18.0f);
+      d->drawDisc(34, cy, 7); d->drawDisc(46, cy - 2, 9); d->drawDisc(60, cy, 8); d->drawDisc(74, cy - 1, 9); d->drawDisc(88, cy + 1, 7);
+      d->drawBox(30, cy, 62, 6);
+      int gy = (int)lroundf(70.0f - ((t - 0.35f) / 0.65f) * 10.0f);
+      d->drawHLine(0, gy, 128); d->drawHLine(12, gy + 2, 42); d->drawHLine(72, gy + 3, 48);
+    }
+  } else if (p < 0.76f) {
+    memset(d->getBufferPtr(), 0xFF, 1024);
+  } else {
+    float t = (p - 0.76f) / 0.24f;
+    drawStaticContentU8g2(d, mtxTargetType, mtxTargetNode);
+    uint8_t* buf = d->getBufferPtr(); int thr = (int)lroundf(t * 256.0f);
+    for (int y = 0; y < 64; y++) { int idx = (y >> 3) * 128; for (int x = 0; x < 128; x++) if (((x * 61 + y * 131) & 255) > thr) buf[idx + x] &= ~(1 << (y & 7)); }
+    int fall = (int)lroundf(t * 36.0f);
+    for (int k = 0; k < 10; k++) { int rx = (k * 23 + 7) % 126, ry = (k * 19 + fall) % 60; d->drawLine(rx, ry, rx - 1, ry + 3); }
+  }
+}
+
+void renderEquatorGlobeU8g2(U8G2* d, bool isOut, float rawP) {
+  float p = isOut ? (1.0f - rawP) : rawP;
+  auto drawGlobe = [&](int R, float rot, int dotThr, bool showMer) {
+    int cx = 64, cy = 32;
+    auto kp = [&](int x, int y) -> bool { return (dotThr <= 0) || (((x * 73 + y * 151 + (x ^ y) * 29) & 255) >= dotThr); };
+    for (int a = 0; a < 360; a += 2) {
+      float rd = a * 0.0174533f; int x = cx + (int)lroundf(cosf(rd) * R), y = cy + (int)lroundf(sinf(rd) * R);
+      if (kp(x, y)) d->drawPixel(x, y);
+    }
+    for (int x = cx - R; x <= cx + R; x++) if (kp(x, cy)) d->drawPixel(x, cy);
+    for (int s = -1; s <= 1; s += 2) {
+      float lr = s * 35.0f * 0.0174533f; int py = cy + (int)lroundf(sinf(lr) * R), ph = (int)lroundf(cosf(lr) * R);
+      for (int x = cx - ph; x <= cx + ph; x++) if (kp(x, py)) d->drawPixel(x, py);
+    }
+    if (showMer) {
+      for (int m = 0; m < 4; m++) {
+        float rx = cosf(rot + m * 0.785398f) * R;
+        for (int t = -90; t <= 90; t += 4) {
+          float tr = t * 0.0174533f;
+          d->drawPixel(cx + (int)lroundf(cosf(tr) * rx), cy + (int)lroundf(sinf(tr) * R));
+        }
+      }
+    }
+  };
+  if (p < 0.20f) {
+    float t = p / 0.20f;
+    if (t < 0.45f) {
+      int h = max(1, (int)lroundf(26.0f * (1.0f - t / 0.45f)));
+      d->drawRBox(23, 32 - h / 2, 30, h, min(6, h / 2)); d->drawRBox(75, 32 - h / 2, 30, h, min(6, h / 2));
+    } else {
+      float st = (t - 0.45f) / 0.55f;
+      d->drawHLine((int)lroundf(23.0f * (1.0f - st)), 32, (int)lroundf(30.0f + 34.0f * st));
+      d->drawHLine((int)lroundf(75.0f - 11.0f * st), 32, (int)lroundf(30.0f + 33.0f * st));
+    }
+  } else if (p < 0.45f) {
+    float t = (p - 0.20f) / 0.25f;
+    int R = (int)lroundf(64.0f - 34.0f * (t * t * (3.0f - 2.0f * t)));
+    drawGlobe(R, t * 4.71239f, 0, true);
+  } else if (p < 0.78f) {
+    float t = (p - 0.45f) / 0.33f, rot = 4.71239f + t * 6.28318f;
+    int sweepX = 64 + (int)lroundf(sinf(rot) * 64.0f);
+    drawStaticContentU8g2(d, SLIDE_NTP, -1);
+    uint8_t* buf = d->getBufferPtr(); float fp = min(1.0f, t * 1.05f);
+    for (int y = 0; y < 64; y++) {
+      int idx = (y >> 3) * 128;
+      for (int x = 0; x < 128; x++) {
+        float thr = fp * 0.72f + (abs(x - sweepX) < 18 ? 0.22f : 0.0f);
+        if ((((x * 53 + y * 97) & 255) / 255.0f) >= thr) buf[idx + x] &= ~(1 << (y & 7));
+      }
+    }
+    int earlyFade = (t > 0.45f) ? (int)lroundf(((t - 0.45f) / 0.55f) * 140.0f) : 0;
+    drawGlobe(30, rot, earlyFade, true);
+  } else {
+    float t = (p - 0.78f) / 0.22f;
+    drawStaticContentU8g2(d, SLIDE_NTP, -1);
+    uint8_t* buf = d->getBufferPtr(); int thr = 184 + (int)lroundf(t * 72.0f);
+    for (int y = 0; y < 64; y++) { int idx = (y >> 3) * 128; for (int x = 0; x < 128; x++) if (((x * 53 + y * 97) & 255) >= thr) buf[idx + x] &= ~(1 << (y & 7)); }
+    drawGlobe(30, 10.99557f, 140 + (int)lroundf(t * 116.0f), false);
+  }
+}
+
+void renderLoRaWavesU8g2(U8G2* d, bool isOut, float rawP) {
+  float p = isOut ? (1.0f - rawP) : rawP;
+  const int finalX[4] = {40, 52, 64, 76};
+  const int wX_L[4]   = {32, 24, 16, 8};
+  const int wX_R[4]   = {95, 103, 111, 119};
+  const int wH[4]     = {13, 24, 36, 48};
+  const int wB[4]     = {4, 5, 6, 7};
+  const char* lets[4] = {"L", "o", "R", "a"};
+
+  auto drawArc = [&](int cx, int cy, int h, int bend, bool isR, int dotThr) {
+    int dir = isR ? 1 : -1, hh = h / 2, steps = max(12, hh * 3);
+    for (int i = 0; i <= steps; i++) {
+      float u = ((float)i / (float)steps) * 2.0f - 1.0f;
+      int y = cy + (int)lroundf(u * hh);
+      int x = cx + (int)lroundf(dir * sqrtf(max(0.0f, 1.0f - u * u)) * bend);
+      for (int dx = 0; dx < 2; dx++) {
+        int px = x + dx;
+        if (dotThr <= 0 || (((px * 73 + y * 151 + (px ^ y) * 29) & 255) >= dotThr)) d->drawPixel(px, y);
+      }
+    }
+  };
+  auto drawWord = [&](int cnt, float spread, int fadeOut) {
+    d->setFont(u8g2_font_logisoso18_tr);
+    for (int i = 0; i < cnt; i++) {
+      int lx = (int)lroundf(58.0f + (finalX[i] - 58.0f) * spread);
+      d->drawStr(lx, 41, lets[i]);
+    }
+    if (fadeOut > 0) {
+      uint8_t* buf = d->getBufferPtr();
+      for (int y = 18; y < 46; y++) {
+        int idx = (y >> 3) * 128;
+        for (int x = 36; x < 92; x++) if (((x * 61 + y * 131 + (x ^ y) * 19) & 255) < fadeOut) buf[idx + x] &= ~(1 << (y & 7));
+      }
+    }
+  };
+
+  if (p < 0.22f) {
+    float t = p / 0.22f;
+    if (t < 0.25f) { d->drawRBox(23, 19, 30, 26, 5); d->drawRBox(75, 19, 30, 26, 5); }
+    else {
+      float st = (t - 0.25f) / 0.75f; int gap = max(1, (int)lroundf(st * 4.0f)), hw = max(8, 15 - gap / 2);
+      d->drawRBox(23 - gap / 2, 19, hw, 26, 3); d->drawRBox(38 + (gap + 1) / 2, 19, hw, 26, 3);
+      d->drawRBox(75 - gap / 2, 19, hw, 26, 3); d->drawRBox(90 + (gap + 1) / 2, 19, hw, 26, 3);
+    }
+  } else if (p < 0.36f) {
+    float t = (p - 0.22f) / 0.14f, e = t * t * (3.0f - 2.0f * t);
+    drawArc((int)lroundf(44 + (wX_L[0] - 44) * e), 32, (int)lroundf(26 + (wH[0] - 26) * e), (int)lroundf(2 + (wB[0] - 2) * e), false, 0);
+    drawArc((int)lroundf(29 + (wX_L[1] - 29) * e), 32, (int)lroundf(26 + (wH[1] - 26) * e), (int)lroundf(2 + (wB[1] - 2) * e), false, 0);
+    drawArc((int)lroundf(83 + (wX_R[0] - 83) * e), 32, (int)lroundf(26 + (wH[0] - 26) * e), (int)lroundf(2 + (wB[0] - 2) * e), true, 0);
+    drawArc((int)lroundf(98 + (wX_R[1] - 98) * e), 32, (int)lroundf(26 + (wH[1] - 26) * e), (int)lroundf(2 + (wB[1] - 2) * e), true, 0);
+    if (t > 0.65f) {
+      int dot3 = (int)lroundf((1.0f - (t - 0.65f) / 0.35f) * 200.0f);
+      drawArc(wX_L[2], 32, wH[2], wB[2], false, dot3); drawArc(wX_R[2], 32, wH[2], wB[2], true, dot3);
+      drawWord(1, 0.0f, dot3);
+    }
+  } else if (p < 0.86f) {
+    float t = (p - 0.36f) / 0.50f;
+    int gapIdx = ((int)floorf(t * 10.0f)) % 4;
+    drawWord(min(4, (int)floorf(t * 5.2f) + 1), min(1.0f, t * 1.45f), 0);
+    for (int w = 0; w < 4; w++) {
+      if (w == gapIdx) continue;
+      drawArc(wX_L[w], 32, wH[w], wB[w], false, 0); drawArc(wX_R[w], 32, wH[w], wB[w], true, 0);
+    }
+  } else {
+    float t = (p - 0.86f) / 0.14f; int fadeOut = (int)lroundf(t * 256.0f);
+    drawStaticContentU8g2(d, SLIDE_LORA_INFO, -1);
+    uint8_t* buf = d->getBufferPtr();
+    for (int y = 0; y < 64; y++) { int idx = (y >> 3) * 128; for (int x = 0; x < 128; x++) if (((x * 53 + y * 97 + (x ^ y) * 29) & 255) >= fadeOut) buf[idx + x] &= ~(1 << (y & 7)); }
+    drawWord(4, 1.0f, fadeOut);
+    for (int w = 0; w < 4; w++) { drawArc(wX_L[w], 32, wH[w], wB[w], false, fadeOut); drawArc(wX_R[w], 32, wH[w], wB[w], true, fadeOut); }
+  }
+}
+
+void renderNodesWavesU8g2(U8G2* d, bool isOut, float rawP) {
+  float p = isOut ? (1.0f - rawP) : rawP;
+  const int wR[4] = {22, 33, 44, 55};
+
+  auto drawSeg = [&](int x0, int y0, int x1, int y1, int th, int dotThr) {
+    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    for (;;) {
+      for (int tx = 0; tx < th; tx++) for (int ty = 0; ty < th; ty++) {
+        int px = x0 + tx, py = y0 + ty;
+        if ((unsigned)px < 128 && (unsigned)py < 64) {
+          if (dotThr <= 0 || (((px * 73 + py * 151 + (px ^ py) * 29) & 255) >= dotThr)) d->drawPixel(px, py);
+        }
+      }
+      if (x0 == x1 && y0 == y1) break;
+      int e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+  };
+  auto drawM = [&](int cx, int cy, int hw, int hh, int dotThr) {
+    int th = (hw > 6) ? 2 : 1;
+    drawSeg(cx - hw, cy + hh, cx - hw, cy - hh, th, dotThr);
+    drawSeg(cx - hw, cy - hh, cx, cy + hh / 4, th, dotThr);
+    drawSeg(cx, cy + hh / 4, cx + hw, cy - hh, th, dotThr);
+    drawSeg(cx + hw, cy - hh, cx + hw, cy + hh, th, dotThr);
+  };
+  auto drawPolarArc = [&](int ox, int oy, float R, float azRad, float spanRad, int dotThr) {
+    int steps = max(14, (int)lroundf(R * 2.2f));
+    for (int i = 0; i <= steps; i++) {
+      float a = azRad + (((float)i / (float)steps) - 0.5f) * spanRad;
+      int x = ox + (int)lroundf(cosf(a) * R), y = oy + (int)lroundf(sinf(a) * R);
+      for (int dx = 0; dx < 2; dx++) {
+        int px = x + dx;
+        if ((unsigned)px < 128 && (unsigned)y < 64) {
+          if (dotThr <= 0 || (((px * 73 + y * 151 + (px ^ y) * 29) & 255) >= dotThr)) d->drawPixel(px, y);
+        }
+      }
+    }
+  };
+
+  if (p < 0.20f) {
+    float t = p / 0.20f, e = t * t * (3.0f - 2.0f * t);
+    int wL = (int)lroundf(30.0f - 10.0f * e), hL = (int)lroundf(26.0f - 8.0f * e);
+    int wR_e = (int)lroundf(30.0f + 6.0f * e), hR_e = (int)lroundf(26.0f + 8.0f * e);
+    d->drawRBox(38 - wL / 2, 32 - hL / 2, wL, hL, 4);
+    d->drawRBox(90 - wR_e / 2, 32 - hR_e / 2, wR_e, hR_e, 6);
+  } else if (p < 0.42f) {
+    float t = (p - 0.20f) / 0.22f, e = t * t * (3.0f - 2.0f * t);
+    if (t < 0.45f) {
+      float st = t / 0.45f;
+      d->drawRBox(28, 23, 20, 18, 4);
+      d->setDrawColor(0);
+      int cutD = (int)lroundf(st * 12.0f);
+      for (int dy = 0; dy < cutD; dy++) {
+        int span = (int)lroundf((cutD - dy) * 0.65f);
+        d->drawHLine(38 - span, 23 + dy, span * 2 + 1);
+      }
+      int legCut = (int)lroundf(st * 10.0f);
+      if (legCut > 0) { d->drawVLine(33, 41 - legCut, legCut); d->drawVLine(43, 41 - legCut, legCut); }
+      d->setDrawColor(1);
+    } else {
+      drawM(38, 32, 10, 9, 0);
+    }
+    int gap = max(1, (int)lroundf(e * 6.0f));
+    if (t < 0.40f) {
+      int hw = max(6, 17 - gap / 2);
+      d->drawRBox(72 - gap / 2, 15, hw, 34, 4);
+      d->drawRBox(90 + (gap + 1) / 2, 15, hw, 34, 4);
+    } else {
+      float st = (t - 0.40f) / 0.60f;
+      drawPolarArc(38, 32, 42.0f + (wR[0] - 42.0f) * st, 0.0f, 0.95f, 0);
+      drawPolarArc(38, 32, 58.0f + (wR[1] - 58.0f) * st, 0.0f, 0.95f, 0);
+    }
+  } else if (p < 0.84f) {
+    float t = (p - 0.42f) / 0.42f;
+    float dropE = min(1.0f, t * 1.6f), easeDrop = dropE * dropE * (3.0f - 2.0f * dropE);
+    int gapIdx = ((int)floorf(t * 9.0f)) % 4;
+    int my = 32 + (int)lroundf(16.0f * easeDrop);
+    float az = -0.68f * easeDrop;
+    drawM(38, my, 10, 9, 0);
+    for (int w = 0; w < 4; w++) {
+      if (w == gapIdx) continue;
+      drawPolarArc(38, my, (float)wR[w], az, 1.05f, 0);
+    }
+  } else {
+    float t = (p - 0.84f) / 0.16f; int fadeThr = (int)lroundf(t * 256.0f);
+    drawStaticContentU8g2(d, SLIDE_NODES_LIST, -1);
+    uint8_t* buf = d->getBufferPtr();
+    for (int y = 0; y < 64; y++) { int idx = (y >> 3) * 128; for (int x = 0; x < 128; x++) if (((x * 53 + y * 97 + (x ^ y) * 29) & 255) >= fadeThr) buf[idx + x] &= ~(1 << (y & 7)); }
+    drawM(38, 48, 10, 9, fadeThr);
+    for (int w = 0; w < 4; w++) drawPolarArc(38, 48, (float)wR[w], -0.68f, 1.05f, fadeThr);
+  }
+}
+
+void renderRadarScanU8g2(U8G2* d, bool isOut, float rawP) {
+  float p = isOut ? (1.0f - rawP) : rawP;
+  auto drawDotCircle = [&](int cx, int cy, int r, int dotThr) {
+    if (r < 1) return;
+    int steps = max(24, (int)lroundf(r * 6.5f));
+    for (int i = 0; i < steps; i++) {
+      float a = ((float)i / (float)steps) * 6.28318f;
+      int x = cx + (int)lroundf(cosf(a) * r), y = cy + (int)lroundf(sinf(a) * r);
+      if ((unsigned)x < 128 && (unsigned)y < 64) {
+        if (dotThr <= 0 || (((x * 73 + y * 151 + (x ^ y) * 29) & 255) >= dotThr)) d->drawPixel(x, y);
+      }
+    }
+  };
+  auto drawUpArc = [&](int cx, int cy, float r) {
+    for (int th = 0; th < 2; th++) {
+      float rr = r + th;
+      int steps = max(30, (int)lroundf(rr * 2.5f));
+      for (int i = 0; i <= steps; i++) {
+        float a = -2.67035f + ((float)i / (float)steps) * 2.19911f;
+        d->drawPixel(cx + (int)lroundf(cosf(a) * rr), cy + (int)lroundf(sinf(a) * rr));
+      }
+    }
+  };
+  auto drawRig = [&](int cx, int cy, int pulseR, int pulseFade) {
+    drawDotCircle(cx, cy, 20, 0);
+    drawDotCircle(cx, cy, 10, 0);
+    d->drawHLine(cx - 3, cy, 7); d->drawVLine(cx, cy - 3, 7);
+    if (pulseR > 1) drawDotCircle(cx, cy, pulseR, pulseFade);
+  };
+
+  if (p < 0.24f) {
+    float t = p / 0.24f;
+    d->drawRBox(23, 19, 30, 26, 5); d->drawRBox(75, 19, 30, 26, 5);
+    drawUpArc(64, 76, 14.0f + t * 88.0f);
+  } else if (p < 0.68f) {
+    float t = (p - 0.24f) / 0.44f, e = t * t * (3.0f - 2.0f * t);
+    if (t < 0.50f) drawUpArc(64, 76, 14.0f + (t / 0.50f) * 92.0f);
+    int ew = max(2, (int)lroundf(30.0f - 28.0f * e)), eh = max(2, (int)lroundf(26.0f - 24.0f * e));
+    int er = min(5, min(ew, eh) / 2);
+    int lx = (int)lroundf(38.0f + (54.0f - 38.0f) * e), rx = (int)lroundf(90.0f + (74.0f - 90.0f) * e);
+    if (t < 0.92f) {
+      d->drawRBox(lx - ew / 2, 32 - eh / 2, ew, eh, er);
+      d->drawRBox(rx - ew / 2, 32 - eh / 2, ew, eh, er);
+    }
+    int cy = (int)lroundf(86.0f - 54.0f * e);
+    int pulseR = (t > 0.45f) ? (int)lroundf(2.0f + ((t - 0.45f) / 0.55f) * 22.0f) : 0;
+    drawRig(64, cy, pulseR, 70);
+  } else {
+    float t = (p - 0.68f) / 0.32f; int fadeThr = (int)lroundf(t * 256.0f);
+    drawMapOrRadarU8g2(d, true);
+    uint8_t* buf = d->getBufferPtr();
+    for (int y = 0; y < 64; y++) { int idx = (y >> 3) * 128; for (int x = 0; x < 128; x++) if (((x * 53 + y * 97 + (x ^ y) * 29) & 255) >= fadeThr) buf[idx + x] &= ~(1 << (y & 7)); }
+    int w1 = ((int)lroundf(t * 34.0f)) % 28, w2 = ((int)lroundf((t + 0.5f) * 34.0f)) % 28;
+    int wFade = 60 + (int)lroundf(t * 160.0f);
+    drawRig(64, 32, w1, wFade);
+    drawDotCircle(64, 32, w2, wFade);
+  }
+}
+
+void renderBatSparkU8g2(U8G2* d, bool isOut, float rawP) {
+  float p = isOut ? (1.0f - rawP) : rawP;
+  auto drawDotDisc = [&](int cx, int cy, int r, int dotThr) {
+    for (int dy = -r; dy <= r; dy++) for (int dx = -r; dx <= r; dx++) {
+      if (dx * dx + dy * dy <= r * r) {
+        int px = cx + dx, py = cy + dy;
+        if ((unsigned)px < 128 && (unsigned)py < 64) {
+          if (dotThr <= 0 || (((px * 73 + py * 151 + (px ^ py) * 29) & 255) >= dotThr)) d->drawPixel(px, py);
+        }
+      }
+    }
+  };
+  auto drawPoles = [&](int lx, int rx, int topY, int ballR, int dotThr) {
+    for (int y = topY; y < 64; y++) {
+      for (int dx = -1; dx <= 1; dx++) {
+        int px1 = lx + dx, px2 = rx + dx;
+        if (dotThr <= 0 || (((px1 * 73 + y * 151 + (px1 ^ y) * 29) & 255) >= dotThr)) d->drawPixel(px1, y);
+        if (dotThr <= 0 || (((px2 * 73 + y * 151 + (px2 ^ y) * 29) & 255) >= dotThr)) d->drawPixel(px2, y);
+      }
+    }
+    drawDotDisc(lx, topY, ballR, dotThr);
+    drawDotDisc(rx, topY, ballR, dotThr);
+    if (ballR >= 4 && dotThr < 120) {
+      d->setDrawColor(0); d->drawPixel(lx - 2, topY - 2); d->drawPixel(rx - 2, topY - 2); d->setDrawColor(1);
+    }
+  };
+  auto drawSpark = [&](int x1, int x2, int y, int seed, bool thick) {
+    int px = x1, py = y;
+    for (int i = 1; i <= 7; i++) {
+      int nx = x1 + ((x2 - x1) * i) / 7;
+      int jit = (i == 7) ? 0 : ((((seed * 37 + i * 91) ^ (seed >> 2)) % 13) - 6);
+      int ny = y + jit;
+      d->drawLine(px, py, nx, ny);
+      if (thick) d->drawLine(px, py + 1, nx, ny + 1);
+      if (i == 3 || i == 5) d->drawLine(nx, ny, nx + 3, ny + (jit >= 0 ? -4 : 4));
+      px = nx; py = ny;
+    }
+  };
+
+  if (p < 0.25f) {
+    float t = p / 0.25f, e = t * t * (3.0f - 2.0f * t);
+    int sw = max(3, (int)lroundf(30.0f - 27.0f * e));
+    int by = (int)lroundf(45.0f + 19.0f * e), ty = (int)lroundf(19.0f + 5.0f * e);
+    int r = min(6, sw / 2);
+    d->drawRBox(38 - sw / 2, ty, sw, by - ty, r);
+    d->drawRBox(90 - sw / 2, ty, sw, by - ty, r);
+    int br = (int)lroundf(2.0f + 4.0f * e);
+    drawDotDisc(38, ty + 2, br, 0);
+    drawDotDisc(90, ty + 2, br, 0);
+  } else if (p < 0.65f) {
+    float t = (p - 0.25f) / 0.40f;
+    drawPoles(38, 90, 26, 6, 0);
+    int spTick = (int)floorf(t * 14.0f);
+    if ((spTick % 2) == 0 || t > 0.65f) drawSpark(43, 85, 26, spTick + 1, t > 0.75f);
+  } else if (p < 0.76f) {
+    memset(d->getBufferPtr(), 0xFF, 1024);
+  } else {
+    float t = (p - 0.76f) / 0.24f; int fadeThr = (int)lroundf(t * 256.0f);
+    drawStaticContentU8g2(d, SLIDE_BATTERY, -1);
+    uint8_t* buf = d->getBufferPtr();
+    for (int y = 0; y < 64; y++) { int idx = (y >> 3) * 128; for (int x = 0; x < 128; x++) if (((x * 53 + y * 97 + (x ^ y) * 29) & 255) >= fadeThr) buf[idx + x] &= ~(1 << (y & 7)); }
+    drawPoles(38, 90, 26, 6, fadeThr);
+  }
+}
+
+void renderWifiWavesU8g2(U8G2* d, bool isOut, float rawP) {
+  float p = isOut ? (1.0f - rawP) : rawP;
+  const int wX_L[4] = {46, 36, 26, 16};
+  const int wX_R[4] = {81, 91, 101, 111};
+  const int wH[4]   = {14, 24, 36, 48};
+  const int wB[4]   = {4, 5, 6, 7};
+
+  auto drawArc = [&](int cx, int cy, int h, int bend, bool isR, int dotThr) {
+    int dir = isR ? 1 : -1, hh = h / 2, steps = max(12, hh * 3);
+    for (int i = 0; i <= steps; i++) {
+      float u = ((float)i / (float)steps) * 2.0f - 1.0f;
+      int y = cy + (int)lroundf(u * hh);
+      int x = cx + (int)lroundf(dir * sqrtf(max(0.0f, 1.0f - u * u)) * bend);
+      for (int dx = 0; dx < 2; dx++) {
+        int px = x + dx;
+        if (dotThr <= 0 || (((px * 73 + y * 151 + (px ^ y) * 29) & 255) >= dotThr)) d->drawPixel(px, y);
+      }
+    }
+  };
+  auto drawCenterSym = [&](int fadeOut) {
+    if (cfg.radio24Mode == 1) {
+      for (int dx = 0; dx < 2; dx++) {
+        d->drawVLine(63 + dx, 17, 31);
+        d->drawLine(63 + dx, 17, 73 + dx, 25);
+        d->drawLine(73 + dx, 25, 54 + dx, 39);
+        d->drawLine(54 + dx, 25, 73 + dx, 39);
+        d->drawLine(73 + dx, 39, 63 + dx, 47);
+      }
+    } else {
+      d->setFont(u8g2_font_logisoso22_tr);
+      d->drawStr(56, 43, "W");
+    }
+    if (fadeOut > 0) {
+      uint8_t* buf = d->getBufferPtr();
+      for (int y = 16; y < 48; y++) {
+        int idx = (y >> 3) * 128;
+        for (int x = 50; x < 78; x++) if (((x * 61 + y * 131 + (x ^ y) * 19) & 255) < fadeOut) buf[idx + x] &= ~(1 << (y & 7));
+      }
+    }
+  };
+
+  if (p < 0.22f) {
+    float t = p / 0.22f;
+    if (t < 0.25f) { d->drawRBox(23, 19, 30, 26, 5); d->drawRBox(75, 19, 30, 26, 5); }
+    else {
+      float st = (t - 0.25f) / 0.75f; int gap = max(1, (int)lroundf(st * 4.0f)), hw = max(8, 15 - gap / 2);
+      d->drawRBox(23 - gap / 2, 19, hw, 26, 3); d->drawRBox(38 + (gap + 1) / 2, 19, hw, 26, 3);
+      d->drawRBox(75 - gap / 2, 19, hw, 26, 3); d->drawRBox(90 + (gap + 1) / 2, 19, hw, 26, 3);
+    }
+  } else if (p < 0.36f) {
+    float t = (p - 0.22f) / 0.14f, e = t * t * (3.0f - 2.0f * t);
+    drawArc((int)lroundf(44 + (wX_L[0] - 44) * e), 32, (int)lroundf(26 + (wH[0] - 26) * e), (int)lroundf(2 + (wB[0] - 2) * e), false, 0);
+    drawArc((int)lroundf(29 + (wX_L[1] - 29) * e), 32, (int)lroundf(26 + (wH[1] - 26) * e), (int)lroundf(2 + (wB[1] - 2) * e), false, 0);
+    drawArc((int)lroundf(83 + (wX_R[0] - 83) * e), 32, (int)lroundf(26 + (wH[0] - 26) * e), (int)lroundf(2 + (wB[0] - 2) * e), true, 0);
+    drawArc((int)lroundf(98 + (wX_R[1] - 98) * e), 32, (int)lroundf(26 + (wH[1] - 26) * e), (int)lroundf(2 + (wB[1] - 2) * e), true, 0);
+    if (t > 0.55f) {
+      int dot3 = (int)lroundf((1.0f - (t - 0.55f) / 0.45f) * 200.0f);
+      drawArc(wX_L[2], 32, wH[2], wB[2], false, dot3); drawArc(wX_R[2], 32, wH[2], wB[2], true, dot3);
+      drawCenterSym(dot3);
+    }
+  } else if (p < 0.86f) {
+    float t = (p - 0.36f) / 0.50f;
+    int gapIdx = ((int)floorf(t * 10.0f)) % 4;
+    drawCenterSym(0);
+    for (int w = 0; w < 4; w++) {
+      if (w == gapIdx) continue;
+      drawArc(wX_L[w], 32, wH[w], wB[w], false, 0); drawArc(wX_R[w], 32, wH[w], wB[w], true, 0);
+    }
+  } else {
+    float t = (p - 0.86f) / 0.14f; int fadeOut = (int)lroundf(t * 256.0f);
+    drawStaticContentU8g2(d, SLIDE_WIFI, -1);
+    uint8_t* buf = d->getBufferPtr();
+    for (int y = 0; y < 64; y++) { int idx = (y >> 3) * 128; for (int x = 0; x < 128; x++) if (((x * 53 + y * 97 + (x ^ y) * 29) & 255) >= fadeOut) buf[idx + x] &= ~(1 << (y & 7)); }
+    drawCenterSym(fadeOut);
+    for (int w = 0; w < 4; w++) { drawArc(wX_L[w], 32, wH[w], wB[w], false, fadeOut); drawArc(wX_R[w], 32, wH[w], wB[w], true, fadeOut); }
   }
 }
 
 void renderSlideU8g2(U8G2* d, const SlideItem &s) {
+  if (cfg.cleanBootMode) { drawCleanBootU8g2(d); return; }
   d->clearBuffer(); float rawP = constrain((float)(millis() - lastSlideSwitchMs) / (float)max(1UL, currentSlideDurationMs), 0.0f, 1.0f);
   float easeP = (rawP < 0.5f) ? (4.0f * rawP * rawP * rawP) : (1.0f - powf(-2.0f * rawP + 2.0f, 3.0f) / 2.0f);
   if (s.type == SLIDE_FACE) drawRoboEyesU8g2(d);
@@ -1299,6 +2025,13 @@ void renderSlideU8g2(U8G2* d, const SlideItem &s) {
   } else if (s.type == SLIDE_TRANS_CAL_IN || s.type == SLIDE_TRANS_CAL_OUT) renderTunnelToCalU8g2(d, (s.type == SLIDE_TRANS_CAL_OUT), rawP);
   else if (s.type == SLIDE_TRANS_MTX_IN || s.type == SLIDE_TRANS_MTX_OUT) renderMatrixDissolveU8g2(d, (s.type == SLIDE_TRANS_MTX_OUT), s.variant, rawP);
   else if (s.type == SLIDE_TRANS_CHAT_IN || s.type == SLIDE_TRANS_CHAT_OUT) renderChatTransU8g2(d, (s.type == SLIDE_TRANS_CHAT_OUT), rawP);
+  else if (s.type == SLIDE_TRANS_WTH_IN || s.type == SLIDE_TRANS_WTH_OUT) renderWeatherStormU8g2(d, (s.type == SLIDE_TRANS_WTH_OUT), rawP);
+  else if (s.type == SLIDE_TRANS_NTP_IN || s.type == SLIDE_TRANS_NTP_OUT) renderEquatorGlobeU8g2(d, (s.type == SLIDE_TRANS_NTP_OUT), rawP);
+  else if (s.type == SLIDE_TRANS_LORA_IN || s.type == SLIDE_TRANS_LORA_OUT) renderLoRaWavesU8g2(d, (s.type == SLIDE_TRANS_LORA_OUT), rawP);
+  else if (s.type == SLIDE_TRANS_NODES_IN || s.type == SLIDE_TRANS_NODES_OUT) renderNodesWavesU8g2(d, (s.type == SLIDE_TRANS_NODES_OUT), rawP);
+  else if (s.type == SLIDE_TRANS_RADAR_IN || s.type == SLIDE_TRANS_RADAR_OUT) renderRadarScanU8g2(d, (s.type == SLIDE_TRANS_RADAR_OUT), rawP);
+  else if (s.type == SLIDE_TRANS_BAT_IN || s.type == SLIDE_TRANS_BAT_OUT) renderBatSparkU8g2(d, (s.type == SLIDE_TRANS_BAT_OUT), rawP);
+  else if (s.type == SLIDE_TRANS_WIFI_IN || s.type == SLIDE_TRANS_WIFI_OUT) renderWifiWavesU8g2(d, (s.type == SLIDE_TRANS_WIFI_OUT), rawP);
   else if (s.type == SLIDE_STATUS) {
 
     String aiTitle = (state.runtimeAiName.length() > 0) ? state.runtimeAiName : String(cfg.aiName); aiTitle.trim(); if (aiTitle.length() == 0) aiTitle = "AI";
@@ -1399,7 +2132,7 @@ void updateDisplays() {
   state.weatherSlideActive = (activeSlide.type == SLIDE_HOME || activeSlide.type == SLIDE_EXT_SENSOR || activeSlide.type == SLIDE_NET || activeSlide.type == SLIDE_LORA);
   state.chatSlideActive = (activeSlide.type == SLIDE_CHAT);
   bool anim = isAnimSlide(activeSlide.type); static unsigned long lastRenderMs = 0;
-  if (millis() - lastRenderMs < (anim ? 33UL : 220UL)) return;
+  if (millis() - lastRenderMs < (anim ? 16UL : 200UL)) return;
   lastRenderMs = millis(); if (anim) updateRoboEyesPhysics();
   auto drawOverlayU8g2 = [&](U8G2* d) {
     if (state.menuOpen) {
@@ -1463,6 +2196,8 @@ void updateDisplays() {
         if (idx == state.menuIdx) { d->drawBox(0, y - 9, 128, 11); d->setDrawColor(0); d->drawUTF8(4, y, rows[idx].c_str()); d->setDrawColor(1); }
         else d->drawUTF8(4, y, rows[idx].c_str());
       }
+    } else if (state.volOsdUntilMs > millis()) {
+      drawVolumeOsdU8g2(d);
     } else if (millis() < state.osdUntil) {
       d->clearBuffer(); d->drawRFrame(1, 1, 126, 62, 5); d->setFont(u8g2_font_6x12_t_cyrillic);
       if (state.osdType == 6) {
@@ -1487,13 +2222,15 @@ void updateDisplays() {
     if (cfg.invertDisplay) { uint8_t* b = d->getBufferPtr(); for (int i = 0; i < 1024; i++) b[i] ^= 0xFF; }
     d->sendBuffer();
   };
-  bool hasOvl = state.menuOpen || (millis() < state.osdUntil);
+  bool hasOvl = state.menuOpen || (millis() < state.osdUntil) || (state.volOsdUntilMs > millis());
   if (extU8g2 != nullptr || (intOled != nullptr && cfg.internalOledEnabled)) {
     if (i2cMutex == nullptr || xSemaphoreTake(i2cMutex, pdMS_TO_TICKS(25)) == pdTRUE) {
       if (extU8g2 != nullptr) { if (!hasOvl) renderSlideU8g2(extU8g2, activeSlide); drawOverlayU8g2(extU8g2); }
       if (intOled != nullptr && cfg.internalOledEnabled) {
         bool oledAwake = !state.oledManualSleep && ((cfg.intOledSleepMode == 0) || (cfg.intOledSleepMode == 1 && (millis() < state.intOledWakeUntilMs || hasOvl)));
-        intOled->setPowerSave(oledAwake ? 0 : 1);
+        static int lastOledAwake = -1;
+        int curAwake = oledAwake ? 1 : 0;
+        if (lastOledAwake != curAwake) { lastOledAwake = curAwake; intOled->setPowerSave(oledAwake ? 0 : 1); }
         if (oledAwake) {
           if (cfg.internalOledMirror || (extU8g2 == nullptr && extTft == nullptr && cfg.extDispBus == 0)) { if (!hasOvl) renderSlideU8g2(intOled, activeSlide); drawOverlayU8g2(intOled); }
           else {
@@ -1550,18 +2287,82 @@ void updateDisplays() {
     }
     else if (activeSlide.type == SLIDE_ANALOG_CLOCK) {
       int cx = vx + vw / 2, cy = vy + vh / 2, r = min(vw, vh) / 2 - 4;
-      extTft->fillRect(vx + 2, vy + 2, vw - 4, vh - 4, cBg);
-      if (cfg.analogShape == 1) extTft->drawRect(cx - r, cy - r, r * 2, r * 2, cCyan); else extTft->drawCircle(cx, cy, r, cCyan);
-      struct tm ti; if (loc > 0) gmtime_r(&loc, &ti); else { memset(&ti, 0, sizeof(ti)); ti.tm_hour = 10; ti.tm_min = 10; ti.tm_sec = 30; }
-      float ha = ((ti.tm_hour % 12) + ti.tm_min / 60.0f) * 0.523599f, ma = (ti.tm_min + ti.tm_sec / 60.0f) * 0.10472f, sa = ti.tm_sec * 0.10472f;
-      int hx = cx + (int)lroundf(sinf(ha) * r * 0.55f), hy = cy - (int)lroundf(cosf(ha) * r * 0.55f);
-      int mx = cx + (int)lroundf(sinf(ma) * r * 0.82f), my = cy - (int)lroundf(cosf(ma) * r * 0.82f);
-      extTft->drawLine(cx, cy, hx, hy, cAmb); extTft->drawLine(cx + 1, cy, hx + 1, hy, cAmb);
-      extTft->drawLine(cx, cy, mx, my, cCyan);
-      if (cfg.analogSecHand) extTft->drawLine(cx, cy, cx + (int)lroundf(sinf(sa) * r * 0.88f), cy - (int)lroundf(cosf(sa) * r * 0.88f), cRed);
-      extTft->fillCircle(cx, cy, 4, cBg); extTft->drawCircle(cx, cy, 4, cWht);
-      if ((millis() / 500UL) % 2 == 0) extTft->fillCircle(cx, cy, 1, cAmb);
+      uint8_t sk = cfg.analogSkin;
+      uint16_t dialBg = (sk == 1) ? 0x014B : ((sk == 2 || sk == 3) ? 0x0000 : cBg);
+      extTft->fillRect(vx + 2, vy + 2, vw - 4, vh - 4, dialBg);
+      struct tm ti; if (loc > 0) gmtime_r(&loc, &ti); else { memset(&ti, 0, sizeof(ti)); ti.tm_hour = 10; ti.tm_min = 10; ti.tm_sec = 30; ti.tm_mday = 23; ti.tm_mon = 11; ti.tm_year = 126; ti.tm_wday = 3; }
+      fs::FS* fsDial = getFlashFs();
+      if (sk == 4 && fsDial && fsDial->exists("/faces/dial_bg.bin")) {
+        File bf = fsDial->open("/faces/dial_bg.bin", FILE_READ);
+        if (bf && bf.size() >= 11520) {
+          static uint8_t rgb332Bg[11520]; bf.read(rgb332Bg, 11520);
+          int pw = max(1, vw / 120), ph = max(1, vh / 96);
+          for (int y = 0; y < 96; y++) for (int x = 0; x < 120; x++) {
+            uint8_t c8 = rgb332Bg[y * 120 + x];
+            uint16_t c16 = ((c8 & 0xE0) << 8) | ((c8 & 0x1C) << 6) | ((c8 & 0x03) << 3);
+            extTft->fillRect(vx + x * pw, vy + y * ph, pw, ph, c16);
+          }
+        }
+        if (bf) bf.close();
+      } else if (sk == 1) { // Скин 1: Дайвер Синий (безель 15/30/45 + треугольник 12 + цифры 12/6/9)
+        extTft->fillCircle(cx, cy, r, 0x0212);
+        extTft->fillCircle(cx, cy, r - 18, 0x0108);
+        extTft->drawCircle(cx, cy, r, 0x7BEF); extTft->drawCircle(cx, cy, r - 18, 0x7BEF);
+        extTft->fillTriangle(cx, cy - r + 14, cx - 5, cy - r + 4, cx + 5, cy - r + 4, cWht);
+        extTft->setTextColor(cWht, 0x0212); extTft->setTextSize(1);
+        extTft->setCursor(cx + r - 15, cy - 3); extTft->print("15");
+        extTft->setCursor(cx - 5, cy + r - 12); extTft->print("30");
+        extTft->setCursor(cx - r + 5, cy - 3); extTft->print("45");
+        extTft->setTextColor(cWht, 0x0108); extTft->setTextSize(2);
+        extTft->setCursor(cx - 11, cy - r + 24); extTft->print("12");
+        extTft->setCursor(cx - 5, cy + r - 36); extTft->print("6");
+        extTft->setCursor(cx - r + 24, cy - 7); extTft->print("9");
+      } else if (sk == 2) { // Скин 2: Тактический (суб-циферблаты погоды/даты/АКБ)
+        extTft->drawCircle(cx, cy, r, cCyan);
+        extTft->drawCircle(cx - r / 2, cy, r / 3, 0x39E7);
+        extTft->drawCircle(cx, cy + r / 2, r / 3, 0x39E7);
+        extTft->drawCircle(cx + r / 2, cy, r / 3, cCyan);
+        extTft->setTextColor(cCyan, 0x0000); extTft->setTextSize(1);
+        extTft->setCursor(cx - r / 2 - 12, cy - 3); extTft->print(fmtTemp(state.netTemp));
+        extTft->setCursor(cx + r / 2 - 10, cy - 3); extTft->print(state.batPct >= 0 ? (String(state.batPct) + "%") : "AC");
+      } else if (sk == 3) { // Скин 3: Дуговой + крупные цифровые часы и ГГГГ.МММ.ДД.ДН
+        extTft->drawCircle(cx, cy, r, 0x07E0); extTft->drawCircle(cx, cy, r - 2, cRed);
+        extTft->setTextColor(cWht, 0x0000); extTft->setTextSize(3);
+        String hmS = formatTimeHM(loc);
+        extTft->setCursor(cx - 44, cy - 12); extTft->print(hmS);
+        extTft->setTextColor(cCyan, 0x0000); extTft->setTextSize(1);
+        String dtS = fmtAnalogSlot(1, ti);
+        extTft->setCursor(cx - 32, cy + 18); extTft->print(dtS);
+      } else {
+        if (cfg.analogShape == 1) extTft->drawRect(cx - r, cy - r, r * 2, r * 2, cCyan); else extTft->drawCircle(cx, cy, r, cCyan);
+      }
+      // Отрисовка выбранных слотов (дата / погода / АКБ) вокруг центра или по углам
+      auto drawTftSlot = [&](int sx, int sy, const String &txt) {
+        if (txt.length() == 0) return;
+        extTft->setTextColor(cWht, dialBg); extTft->setTextSize(1);
+        extTft->setCursor(constrain(sx - (int)txt.length() * 3, vx + 4, vx + vw - 48), constrain(sy, vy + 4, vy + vh - 12));
+        extTft->print(txt);
+      };
+      int offY = (sk == 1) ? (r / 2 + 4) : (r / 2);
+      drawTftSlot(cx, cy - offY, fmtAnalogSlot(cfg.analogTopFmt, ti));
+      drawTftSlot(cx, cy + offY - 6, fmtAnalogSlot(cfg.analogBotFmt, ti));
+      int xL = (cfg.analogBoxPos == 1 && vw > vh + 20) ? (vx + 22) : (cx - r / 2);
+      int xR = (cfg.analogBoxPos == 1 && vw > vh + 20) ? (vx + vw - 22) : (cx + r / 2);
+      drawTftSlot(xL, cy - 3, fmtAnalogSlot(cfg.analogLeftFmt, ti));
+      drawTftSlot(xR, cy - 3, fmtAnalogSlot(cfg.analogRightFmt, ti));
+      if (sk != 3) {
+        float ha = ((ti.tm_hour % 12) + ti.tm_min / 60.0f) * 0.523599f, ma = (ti.tm_min + ti.tm_sec / 60.0f) * 0.10472f, sa = ti.tm_sec * 0.10472f;
+        int hx = cx + (int)lroundf(sinf(ha) * r * 0.52f), hy = cy - (int)lroundf(cosf(ha) * r * 0.52f);
+        int mx = cx + (int)lroundf(sinf(ma) * r * 0.78f), my = cy - (int)lroundf(cosf(ma) * r * 0.78f);
+        uint16_t hCol = (sk == 1) ? cWht : cAmb, mCol = (sk == 1) ? cWht : cCyan;
+        extTft->drawLine(cx, cy, hx, hy, hCol); extTft->drawLine(cx + 1, cy, hx + 1, hy, hCol); extTft->drawLine(cx, cy + 1, hx, hy + 1, hCol);
+        extTft->drawLine(cx, cy, mx, my, mCol); extTft->drawLine(cx + 1, cy, mx + 1, my, mCol);
+        if (cfg.analogSecHand) extTft->drawLine(cx, cy, cx + (int)lroundf(sinf(sa) * r * 0.85f), cy - (int)lroundf(cosf(sa) * r * 0.85f), cRed);
+        extTft->fillCircle(cx, cy, 4, dialBg); extTft->drawCircle(cx, cy, 4, cWht);
+        if ((millis() / 500UL) % 2 == 0) extTft->fillCircle(cx, cy, 1, cAmb);
+      }
     }
+
     else if (activeSlide.type == SLIDE_MATRIX_STATUS) {
       extTft->fillRect(vx + 2, vy + 2, vw - 4, vh - 4, cBg);
       bool act[12] = {(cfg.loraEnabled && state.loraDebug.indexOf("OK") >= 0), (cfg.radio24Mode == 1 || WiFi.status() == WL_CONNECTED), state.mqttConnected, state.gpsHasFix, (state.batCharging || state.batPct >= 0), (state.netTimeSynced || state.gpsEpoch > 0 || state.loraEpoch > 0), (state.pcOnline && state.runtimeAiName.length() > 0), (cfg.i2sBclkPin > 0 && cfg.i2sBclkPin != 255), cfg.alarmEnabled, state.timerRunning, !isnan(state.homeTemp), (state.relay1State || state.relay2State)};
@@ -1574,9 +2375,10 @@ void updateDisplays() {
       extTft->fillRect(vx + 2, vy + 2, vw - 4, vh - 4, isRad ? cBg : 0x0922);
       float hdRad = state.headingValid ? (-state.curHeadingDeg * 0.0174533f) : 0.0f;
       float cosH = cosf(hdRad), sinH = sinf(hdRad);
+      fs::FS* fsMap = getFlashFs();
       if (isRad) {
-        if (cfg.radarMapBg && LittleFS.exists("/maps/tile.bin")) {
-          File mf = LittleFS.open("/maps/tile.bin", FILE_READ);
+        if (cfg.radarMapBg && fsMap && fsMap->exists("/maps/tile.bin")) {
+          File mf = fsMap->open("/maps/tile.bin", FILE_READ);
           if (mf && mf.size() >= 3626) {
             mf.seek(682); static uint8_t rgb332[2944]; mf.read(rgb332, 2944);
             int pw = max(1, (vw - 8) / 64), ph = max(1, (vh - 18) / 46);
@@ -1592,8 +2394,8 @@ void updateDisplays() {
         const char* dirs[4] = {"N", "E", "S", "W"};
         for (int i = 0; i < 4; i++) { float a = hdRad + i * 1.570796f; extTft->setTextColor(cCyan, cBg); extTft->setTextSize(1); extTft->setCursor(cx + (int)lroundf(sinf(a) * (r - 8)) - 2, cy - (int)lroundf(cosf(a) * (r - 8)) - 3); extTft->print(dirs[i]); }
       } else {
-        if (LittleFS.exists("/maps/tile.bin")) {
-          File mf = LittleFS.open("/maps/tile.bin", FILE_READ);
+        if (fsMap && fsMap->exists("/maps/tile.bin")) {
+          File mf = fsMap->open("/maps/tile.bin", FILE_READ);
           if (mf && mf.size() >= 3626) {
             mf.seek(682); static uint8_t rgb332[2944]; mf.read(rgb332, 2944);
             int pw = max(1, (vw - 8) / 64), ph = max(1, (vh - 18) / 46);
@@ -1654,7 +2456,7 @@ void updateDisplays() {
       int bars = (state.batPct >= 0) ? constrain((state.batPct * 7 + 50) / 100, 0, 7) : 0;
       for (int b = 0; b < bars; b++) extTft->fillRect(vx + 9 + b * 6, vy + 35, 4, 14, extPwr ? cAmb : 0x07E0);
       extTft->setTextColor(cWht, cBg); extTft->setCursor(vx + 62, vy + 34);
-      extTft->print(state.batPct >= 0 ? (String(state.batPct) + "% " + String(state.batVolts, 2) + "V") : "NO BAT");
+      extTft->print(state.batPct >= 0 ? (String(state.batPct) + "% " + String(state.batVolts, 2) + "V") : (extPwr ? "USB 5.0V" : "NO BAT"));
       unsigned long sec = extPwr ? ((state.batChgStartMs > 0) ? (millis() - state.batChgStartMs) / 1000UL : 0) : ((state.batDischStartMs > 0) ? (millis() - state.batDischStartMs) / 1000UL : 0);
       char dB[16]; if (sec < 3600UL) snprintf(dB, sizeof(dB), "%02lu:%02lus", sec / 60UL, sec % 60UL); else snprintf(dB, sizeof(dB), "%02lu:%02luh", sec / 3600UL, (sec % 3600UL) / 60UL);
       extTft->setCursor(vx + 6, vy + 62); extTft->print((extPwr ? "PWR: " : "BAT: ") + String(dB));

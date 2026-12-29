@@ -4,8 +4,57 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
+#include <Wire.h>
 #include "Config.h"
 #include "Sensors.h"
+
+static bool ds3231Checked = false;
+static bool ds3231Present = false;
+static unsigned long lastDs3231SyncMs = 0;
+
+uint8_t dsBcd2Dec(uint8_t v) { return ((v >> 4) * 10) + (v & 0x0F); }
+uint8_t dsDec2Bcd(uint8_t v) { return ((v / 10) << 4) | (v % 10); }
+
+void writeDs3231Utc(time_t utcEp) {
+  if (!ds3231Present || utcEp < 1700000000L) return;
+  if (lastDs3231SyncMs > 0 && (millis() - lastDs3231SyncMs < 3600000UL)) return;
+  struct tm ti; gmtime_r(&utcEp, &ti);
+  Wire.beginTransmission(0x68);
+  Wire.write(0x00);
+  Wire.write(dsDec2Bcd(ti.tm_sec));
+  Wire.write(dsDec2Bcd(ti.tm_min));
+  Wire.write(dsDec2Bcd(ti.tm_hour));
+  Wire.write(dsDec2Bcd(ti.tm_wday + 1));
+  Wire.write(dsDec2Bcd(ti.tm_mday));
+  Wire.write(dsDec2Bcd(ti.tm_mon + 1));
+  Wire.write(dsDec2Bcd((ti.tm_year >= 100) ? (ti.tm_year - 100) : 26));
+  if (Wire.endTransmission() == 0) lastDs3231SyncMs = millis();
+}
+
+time_t readDs3231Utc() {
+  if (!ds3231Checked) {
+    ds3231Checked = true;
+    Wire.beginTransmission(0x68);
+    ds3231Present = (Wire.endTransmission() == 0);
+    state.ds3231Present = ds3231Present;
+  } else if (state.ds3231Present) {
+    ds3231Present = true;
+  }
+  if (!ds3231Present) return 0;
+  Wire.beginTransmission(0x68);
+  Wire.write(0x00);
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom((uint8_t)0x68, (uint8_t)7) < 7) return 0;
+  struct tm ti = {0};
+  ti.tm_sec  = dsBcd2Dec(Wire.read() & 0x7F);
+  ti.tm_min  = dsBcd2Dec(Wire.read() & 0x7F);
+  ti.tm_hour = dsBcd2Dec(Wire.read() & 0x3F);
+  Wire.read();
+  ti.tm_mday = dsBcd2Dec(Wire.read() & 0x3F);
+  ti.tm_mon  = dsBcd2Dec(Wire.read() & 0x1F) - 1;
+  ti.tm_year = dsBcd2Dec(Wire.read()) + 100;
+  time_t ep = mktime(&ti);
+  return (ep > 1700000000L) ? ep : 0;
+}
 
 #define SZ_48   48
 #define IDX_1   1
@@ -36,8 +85,29 @@ time_t getCurrentLoraEpoch() {
   return state.loraEpoch + (millis() - state.lastLoraSyncMs) / 1000;
 }
 
+time_t getCurrentRtcEpoch() {
+  if (!state.ds3231Present) return 0;
+  if (state.rtcEpoch == 0 || (millis() - state.lastRtcSyncMs > 60000UL)) {
+    time_t r = readDs3231Utc();
+    if (r > 1700000000L) { state.rtcEpoch = r; state.lastRtcSyncMs = millis(); }
+  }
+  if (state.rtcEpoch == 0) return 0;
+  return state.rtcEpoch + (millis() - state.lastRtcSyncMs) / 1000;
+}
+
 time_t getActiveLocalTime() {
   time_t utc = (getCurrentGpsEpoch() > 0) ? getCurrentGpsEpoch() : ((getCurrentNetEpoch() > 0) ? getCurrentNetEpoch() : getCurrentLoraEpoch());
+  if (utc > 1700000000L && (state.gpsEpoch > 0 || state.netEpoch > 0)) {
+    writeDs3231Utc(utc);
+  }
+  if (utc == 0) {
+    time_t rtcUtc = getCurrentRtcEpoch();
+    if (rtcUtc > 1700000000L) {
+      utc = rtcUtc;
+      state.netEpoch = rtcUtc;
+      state.lastNetSyncMs = millis();
+    }
+  }
   return (utc > 0) ? (utc + cfg.gmtOffsetSec) : 0;
 }
 

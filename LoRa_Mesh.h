@@ -16,6 +16,7 @@
 #include "Config.h"
 #include "NTP_Clock.h"
 #include "AI_Bridge.h"
+#include "DTN_Spool.h"
 
 #define SZ_512  512
 #define SZ_1024 1024
@@ -92,15 +93,40 @@ bool cryptMeshtasticPkc(bool encrypt, uint32_t pktId, uint32_t fromId, const uin
 }
 
 SPIClass loraSpi(HSPI);
+SPIClass loraSpi2(FSPI);
 Module* loraHal = nullptr;
 MeshSX1262* radio = nullptr;
+Module* loraHal2 = nullptr;
+PhysicalLayer* radio2 = nullptr;
 
 static bool loraReady = false;
 static volatile bool loraRxFlag = false;
+static bool lora2Ready = false;
+static volatile bool lora2RxFlag = false;
 
-WiFiClient mqttNetClient;
-static unsigned long lastMqttAttemptMs = 0;
-static unsigned long lastMqttPingMs = 0;
+String getLora1BandTag() {
+  if (!cfg.lora2Enabled || cfg.lora2ChipType == 0) return "LoRa";
+  String d1 = String((int)cfg.loraFreq).substring(0, 1);
+  String d2 = String((int)cfg.lora2Freq).substring(0, 1);
+  return (d1 == d2) ? ("LoRa" + d1 + ".1") : ("LoRa" + d1);
+}
+String getLora2BandTag() {
+  if (!cfg.loraEnabled || cfg.lora1ChipType == 0) return "LoRa";
+  String d1 = String((int)cfg.loraFreq).substring(0, 1);
+  String d2 = String((int)cfg.lora2Freq).substring(0, 1);
+  return (d1 == d2) ? ("LoRa" + d2 + ".2") : ("LoRa" + d2);
+}
+const char* getLora1ChipName() { return (cfg.lora1ChipType == 2) ? "E22-400M" : ((cfg.lora1ChipType == 3) ? "SX1278" : "SX1262"); }
+const char* getLora2ChipName() { return (cfg.lora2ChipType == 2) ? "E22-400M" : ((cfg.lora2ChipType == 3) ? "SX1278" : "SX1262"); }
+
+#if defined(ESP8266) || defined(ESP32)
+  ICACHE_RAM_ATTR
+#endif
+void onLora2Dio1Rise() { lora2RxFlag = true; }
+
+WiFiClient mqttNetClient, mqttNetClient2, mqttNetClient3;
+static unsigned long lastMqttAttemptMs = 0, lastMqtt2AttemptMs = 0, lastMqtt3AttemptMs = 0;
+static unsigned long lastMqttPingMs = 0, lastMqtt2PingMs = 0, lastMqtt3PingMs = 0;
 
 static const uint8_t MESH_DEF_KEY[IDX_16] = {
   0xd4, 0xf1, 0xbb, 0x3a, 0x20, 0x29, 0x07, 0x59,
@@ -126,13 +152,14 @@ static unsigned long lastNodeDbSaveMs = 0;
 void saveNodeDb(bool forceNow = false) {
   if (!forceNow && (!nodeDbDirty || millis() - lastNodeDbSaveMs < 60000UL)) return;
   nodeDbDirty = false; lastNodeDbSaveMs = millis();
-  if (!LittleFS.begin(true)) return;
-  File f = LittleFS.open("/nodedb.json", FILE_WRITE);
+  fs::FS* fs = getFlashFs();
+  if (!fs) return;
+  File f = fs->open("/nodedb.json", FILE_WRITE);
   if (!f) return;
   f.print("[");
   size_t cnt = 0;
   for (const auto &n : state.loraNodes) {
-    if (n.id.length() < 2 || cnt >= 80) continue;
+    if (n.id.length() < 2 || cnt >= 250) continue;
     if (cnt > 0) f.print(",");
     String sN = n.shortName; sN.replace("\"", "'");
     String lN = n.longName;  lN.replace("\"", "'");
@@ -140,9 +167,9 @@ void saveNodeDb(bool forceNow = false) {
     String nt = n.note;      nt.replace("\"", "'");
     char pkB64[64] = {0}; size_t ol = 0;
     if (n.hasPubKey) mbedtls_base64_encode((uint8_t*)pkB64, sizeof(pkB64), &ol, n.pubKey, SZ_32);
-    f.printf("{\"id\":\"%s\",\"sn\":\"%s\",\"ln\":\"%s\",\"al\":\"%s\",\"nt\":\"%s\",\"via\":\"%s\",\"lat\":%.7f,\"lon\":%.7f,\"alt\":%ld,\"rl\":%u,\"hw\":%u,\"hd\":%d,\"fv\":%d,\"mt\":%d,\"ig\":%d,\"zn\":%u,\"br\":%u,\"ts\":%lu,\"imp\":%d,\"pk\":\"%s\"}",
+    f.printf("{\"id\":\"%s\",\"sn\":\"%s\",\"ln\":\"%s\",\"al\":\"%s\",\"nt\":\"%s\",\"via\":\"%s\",\"lat\":%.7f,\"lon\":%.7f,\"alt\":%ld,\"rl\":%u,\"hw\":%u,\"hd\":%d,\"fv\":%d,\"mt\":%d,\"ig\":%d,\"sel\":%d,\"zn\":%u,\"br\":%u,\"ts\":%lu,\"num\":%lu,\"imp\":%d,\"pk\":\"%s\"}",
       n.id.c_str(), sN.c_str(), lN.c_str(), aN.c_str(), nt.c_str(), n.via.c_str(),
-      n.lat, n.lon, (long)n.alt, n.role, n.hwModel, n.isHidden ? 1 : 0, n.isFavorite ? 1 : 0, n.isMuted ? 1 : 0, n.isIgnored ? 1 : 0, n.zoneTag, n.bridgeMode, (unsigned long)n.lastSeenEpoch, n.isImported ? 1 : 0, pkB64);
+      n.lat, n.lon, (long)n.alt, n.role, n.hwModel, n.isHidden ? 1 : 0, n.isFavorite ? 1 : 0, n.isMuted ? 1 : 0, n.isIgnored ? 1 : 0, n.selectedForScreen ? 1 : 0, n.zoneTag, n.bridgeMode, (unsigned long)n.lastSeenEpoch, (unsigned long)n.ipNodeNum, n.isImported ? 1 : 0, pkB64);
     cnt++;
   }
   f.print("]");
@@ -150,8 +177,9 @@ void saveNodeDb(bool forceNow = false) {
 }
 
 void loadNodeDb() {
-  if (!LittleFS.begin(true) || !LittleFS.exists("/nodedb.json")) return;
-  File f = LittleFS.open("/nodedb.json", FILE_READ);
+  fs::FS* fs = getFlashFs();
+  if (!fs || !fs->exists("/nodedb.json")) return;
+  File f = fs->open("/nodedb.json", FILE_READ);
   if (!f) return;
   String s = f.readString(); f.close();
   int p = 0;
@@ -175,29 +203,38 @@ void loadNodeDb() {
     nd.longName = getStr(obj, "ln"); nd.aliasName = getStr(obj, "al"); nd.note = getStr(obj, "nt");
     nd.via = getStr(obj, "via"); nd.lat = getNum(obj, "lat"); nd.lon = getNum(obj, "lon"); nd.alt = (int32_t)getNum(obj, "alt");
     nd.role = (uint8_t)getNum(obj, "rl"); nd.hwModel = (uint8_t)getNum(obj, "hw");
-    nd.isHidden = ((int)getNum(obj, "hd") != 0); nd.isFavorite = ((int)getNum(obj, "fv") != 0);
+    nd.isHidden = (nd.role == 8); nd.isFavorite = ((int)getNum(obj, "fv") != 0);
     nd.isMuted = ((int)getNum(obj, "mt") != 0); nd.isIgnored = ((int)getNum(obj, "ig") != 0);
     nd.zoneTag = (uint8_t)getNum(obj, "zn"); nd.bridgeMode = (uint8_t)getNum(obj, "br");
     nd.lastSeenEpoch = (uint32_t)getNum(obj, "ts");
+    nd.ipNodeNum = (uint32_t)getNum(obj, "num");
     nd.isImported = (nd.via == "IMPORT" || nd.via.length() == 0);
     String pkS = getStr(obj, "pk"); size_t dL = 0;
     if (pkS.length() >= 40 && mbedtls_base64_decode(nd.pubKey, SZ_32, &dL, (const uint8_t*)pkS.c_str(), pkS.length()) == 0 && dL == SZ_32) nd.hasPubKey = true;
     prefs.begin("mesh_ai_hub", true);
     String nvsSn = prefs.getString(nvsNodeKey("sn_", nd.id).c_str(), "");
+    String nvsLn = prefs.getString(nvsNodeKey("ln_", nd.id).c_str(), "");
     String nvsAl = prefs.getString(nvsNodeKey("al_", nd.id).c_str(), "");
     uint8_t nvsRl = prefs.getUChar(nvsNodeKey("rl_", nd.id).c_str(), 0);
     prefs.end();
     if (nvsSn.length() > 0) nd.shortName = utf8Trunc4(nvsSn);
+    if (nvsLn.length() > 0 && nd.longName.length() == 0) nd.longName = nvsLn;
     if (nvsAl.length() > 0) nd.aliasName = nvsAl;
     if (nvsRl > 0) nd.role = nvsRl;
-    nd.selectedForScreen = (String(cfg.savedLoraIds).indexOf(id) >= 0);
+    prefs.begin("mesh_nodes", true);
+    String nvsSel = prefs.getString("sel_nodes", "");
+    prefs.end();
+    nd.selectedForScreen = ((int)getNum(obj, "sel") != 0) || (nvsSel.indexOf(id) >= 0) || (String(cfg.savedLoraIds).indexOf(id) >= 0);
     state.loraNodes.push_back(nd);
   }
 }
 
 void syncSavedLoraIds() {
   loadNodeDb();
-  String saved = String(cfg.savedLoraIds);
+  prefs.begin("mesh_nodes", true);
+  String saved = prefs.getString("sel_nodes", "");
+  prefs.end();
+  if (saved.length() == 0) saved = String(cfg.savedLoraIds);
   int p = 0;
   while (p < (int)saved.length()) {
     int c = saved.indexOf(',', p);
@@ -233,12 +270,13 @@ void syncSavedLoraIds() {
 }
 
 void saveSelectedLoraIds() {
-  String out = "";
-  for (const auto &node : state.loraNodes) {
-    if (node.selectedForScreen) { if (out.length() > 0) out += ","; out += node.id; }
+  String list = "";
+  for (const auto &n : state.loraNodes) {
+    if (n.selectedForScreen) { if (list.length() > 0) list += ","; list += n.id; }
   }
-  strlcpy(cfg.savedLoraIds, out.c_str(), sizeof(cfg.savedLoraIds));
-  saveConfig();
+  prefs.begin("mesh_nodes", false);
+  prefs.putString("sel_nodes", list);
+  prefs.end();
 }
 
 void upsertLoraNode(const String &id, const String &sName, const String &via, float t, float h, float p, int rssi, float snr, const String &lName = "", bool isFallback = false, float wind = NAN, float light = NAN, float liquid = NAN) {
@@ -252,6 +290,7 @@ void upsertLoraNode(const String &id, const String &sName, const String &via, fl
     if (n.id == id) {
       prefs.begin("mesh_ai_hub", true);
       String customSn = prefs.getString(nvsNodeKey("sn_", id).c_str(), "");
+      String customLn = prefs.getString(nvsNodeKey("ln_", id).c_str(), "");
       String customAl = prefs.getString(nvsNodeKey("al_", id).c_str(), "");
       prefs.end();
       bool nmChanged = false;
@@ -259,11 +298,21 @@ void upsertLoraNode(const String &id, const String &sName, const String &via, fl
       else if (!isFallback && sName.length() > 0 && sName != "MESH" && n.shortName != sName) { n.shortName = utf8Trunc4(sName); nmChanged = true; }
       if (customAl.length() > 0) { n.aliasName = customAl; }
       if (lName.length() > 0 && n.longName != lName) { n.longName = lName; nmChanged = true; }
-      if (nmChanged) { nodeDbDirty = true; prefs.begin("mesh_ai_hub", false); if (customSn.length() == 0) prefs.putString(nvsNodeKey("sn_", id).c_str(), n.shortName); prefs.putString(nvsNodeKey("ln_", id).c_str(), n.longName); prefs.end(); }
-      if (via == "LoRa") {
+      else if (n.longName.length() == 0 && customLn.length() > 0) { n.longName = customLn; }
+      if (nmChanged) { nodeDbDirty = true; prefs.begin("mesh_ai_hub", false); if (customSn.length() == 0) prefs.putString(nvsNodeKey("sn_", id).c_str(), n.shortName); if (n.longName.length() > 0) prefs.putString(nvsNodeKey("ln_", id).c_str(), n.longName); prefs.end(); }
+      if (via.startsWith("LoRa")) {
         if (n.isImported) nodeDbDirty = true;
         n.isImported = false;
-        n.via = (n.via.startsWith("MQTT") || n.via == "LoRa/MQTT") ? "LoRa/MQTT" : "LoRa";
+        bool hadMqtt = (n.via.indexOf("MQTT") >= 0);
+        String bTag = (!cfg.lora2Enabled || cfg.lora2ChipType == 0) ? String("LoRa") : ((via.length() > 4) ? via : getLora1BandTag());
+        if (cfg.lora2Enabled && cfg.lora2ChipType > 0) {
+          String curBase = n.via; curBase.replace("/MQTT", "");
+          if (curBase.startsWith("LoRa") && curBase.length() > 4 && curBase != bTag) {
+            int dot = bTag.indexOf('.');
+            bTag = (dot > 0) ? (bTag.substring(0, dot) + ".1/2") : String("LoRa8/4");
+          }
+        }
+        n.via = hadMqtt ? (bTag + "/MQTT") : bTag;
         if (rssi != 0) n.rssi = rssi;
         if (snr != 0.0f) n.snr = snr;
         n.lastSeen = millis();
@@ -271,11 +320,15 @@ void upsertLoraNode(const String &id, const String &sName, const String &via, fl
       } else if (isMqtt) {
         if (n.isImported) nodeDbDirty = true;
         n.isImported = false;
-        bool wasLora = (n.via == "LoRa" || n.via == "LoRa/MQTT");
-        n.via = wasLora ? "LoRa/MQTT" : "MQTT";
-        if (!wasLora || (millis() - n.lastSeen > 60000UL)) n.lastSeen = millis();
+        String curBase = n.via; curBase.replace("/MQTT", "");
+        bool wasLora = curBase.startsWith("LoRa");
+        if (wasLora && (!cfg.lora2Enabled || cfg.lora2ChipType == 0)) curBase = "LoRa";
+        n.via = wasLora ? (curBase + "/MQTT") : "MQTT";
+        n.lastSeen = millis();
         if (curEp > 0) { n.lastSeenEpoch = curEp; nodeDbDirty = true; }
-      } else {
+      }
+
+ else {
         if (!isImp || n.via.length() == 0) n.via = via;
         if (rssi != 0) n.rssi = rssi;
         n.lastSeen = millis();
@@ -343,20 +396,27 @@ void mqttWriteUtf8(uint8_t* buf, int &pos, const char* str) {
   memcpy(&buf[pos], str, len); pos += len;
 }
 
-void mqttPublishBytes(const String &subTopic, const uint8_t* data, size_t dLen) {
-  if (!cfg.mqttEnabled || !state.mqttConnected || !mqttNetClient.connected()) return;
-  String topic = String(cfg.mqttTopic);
+bool mqttPublishRawTo(WiFiClient &cli, const char* baseTopic, const String &subTopic, const uint8_t* data, size_t dLen) {
+  if (!cli.connected()) return false;
+  String topic = String(baseTopic);
   int hashIdx = topic.indexOf('#');
   if (hashIdx >= 0) topic = topic.substring(0, hashIdx) + subTopic;
   else topic += "/" + subTopic;
   uint16_t tLen = topic.length(); uint32_t remLen = 2 + tLen + dLen;
-  if (remLen > 480) return;
+  if (remLen > 480) return false;
   uint8_t pkt[SZ_512]; int pos = 0; pkt[pos++] = 0x30;
   do { uint8_t d = remLen % 128; remLen /= 128; if (remLen > 0) d |= 0x80; pkt[pos++] = d; } while (remLen > 0);
   pkt[pos++] = (tLen >> 8) & 0xFF; pkt[pos++] = tLen & 0xFF;
   memcpy(&pkt[pos], topic.c_str(), tLen); pos += tLen;
   memcpy(&pkt[pos], data, dLen); pos += dLen;
-  mqttNetClient.write(pkt, pos);
+  return (cli.write(pkt, pos) == pos);
+}
+
+void mqttPublishBytes(const String &subTopic, const uint8_t* data, size_t dLen) {
+  if (cfg.mqttEnabled && state.mqttConnected) mqttPublishRawTo(mqttNetClient, cfg.mqttTopic, subTopic, data, dLen);
+  if (cfg.mqtt2Enabled && state.mqtt2Connected) mqttPublishRawTo(mqttNetClient2, cfg.mqtt2Topic, subTopic, data, dLen);
+  if (cfg.mqtt3Mode == 1 && state.mqtt3Connected) mqttPublishRawTo(mqttNetClient3, cfg.mqtt3Topic, subTopic, data, dLen);
+  if (localMqttSrvStarted) publishToLocalBrokerClients(String(cfg.mqttTopic) + "/" + subTopic, data, dLen);
 }
 
 void mqttPublishJson(const String &subTopic, const String &jsonStr) {
@@ -381,13 +441,17 @@ void getActiveChannelKey(uint8_t outKey[IDX_16], uint8_t &outHash) {
   outHash = h;
 }
 
-bool connectViaProxy(WiFiClient &cli, const char* dstHost, uint16_t dstPort, uint32_t timeoutMs = 800) {
+bool connectViaProxy(WiFiClient &cli, const char* dstHost, uint16_t dstPort, uint32_t timeoutMs = 1500) {
   if (cfg.proxyType == 0 || strlen(cfg.proxyHost) == 0 || cfg.proxyPort == 0) {
     return cli.connect(dstHost, dstPort, timeoutMs);
   }
-  if (!cli.connect(cfg.proxyHost, cfg.proxyPort, timeoutMs)) return false;
-  cli.setTimeout(1);
-  if (cfg.proxyType == 1) { // HTTP / HTTPS CONNECT
+  const char* pName = (cfg.proxyType == 1) ? "HTTP" : ((cfg.proxyType == 2) ? "SOCKS4" : "SOCKS5");
+  if (!cli.connect(cfg.proxyHost, cfg.proxyPort, timeoutMs)) {
+    addSysLog("PROXY", String(pName) + " недоступен: " + String(cfg.proxyHost) + ":" + String(cfg.proxyPort));
+    return false;
+  }
+  cli.setTimeout(2);
+  if (cfg.proxyType == 1) {
     String req = "CONNECT " + String(dstHost) + ":" + String(dstPort) + " HTTP/1.1\r\nHost: " + String(dstHost) + ":" + String(dstPort) + "\r\n";
     if (strlen(cfg.proxyUser) > 0) {
       String cr = String(cfg.proxyUser) + ":" + String(cfg.proxyPass);
@@ -399,10 +463,13 @@ bool connectViaProxy(WiFiClient &cli, const char* dstHost, uint16_t dstPort, uin
     cli.print(req);
     unsigned long t0 = millis();
     while (millis() - t0 < timeoutMs && !cli.available()) delay(5);
-    String resp = cli.readStringUntil('\n');
+    String resp = cli.readStringUntil('\n'); resp.trim();
     while (cli.available()) cli.read();
-    return (resp.indexOf(" 200") > 0);
-  } else if (cfg.proxyType == 2) { // SOCKS4 / 4a
+    bool ok = (resp.indexOf(" 200") > 0);
+    addSysLog("PROXY", "HTTP CONNECT -> " + String(dstHost) + ":" + String(dstPort) + (ok ? " OK" : (" Ошибка: " + resp)));
+    if (!ok) cli.stop();
+    return ok;
+  } else if (cfg.proxyType == 2) {
     uint8_t pkt[128]; int p = 0;
     pkt[p++] = 0x04; pkt[p++] = 0x01;
     pkt[p++] = (dstPort >> 8) & 0xFF; pkt[p++] = dstPort & 0xFF;
@@ -413,18 +480,21 @@ bool connectViaProxy(WiFiClient &cli, const char* dstHost, uint16_t dstPort, uin
     cli.write(pkt, p);
     unsigned long t0 = millis();
     while (millis() - t0 < timeoutMs && cli.available() < 8) delay(5);
-    if (cli.available() < 8) { cli.stop(); return false; }
+    if (cli.available() < 8) { cli.stop(); addSysLog("PROXY", "SOCKS4 таймаут ответа"); return false; }
     uint8_t r[8]; cli.read(r, 8);
-    return (r[1] == 0x5A);
-  } else if (cfg.proxyType == 3) { // SOCKS5
+    bool ok = (r[1] == 0x5A);
+    addSysLog("PROXY", "SOCKS4 -> " + String(dstHost) + ":" + String(dstPort) + (ok ? " OK" : (" Ошибка 0x" + String(r[1], HEX))));
+    if (!ok) cli.stop();
+    return ok;
+  } else if (cfg.proxyType == 3) {
     bool hasAuth = (strlen(cfg.proxyUser) > 0);
     uint8_t gr[4] = { 0x05, (uint8_t)(hasAuth ? 2 : 1), 0x00, 0x02 };
     cli.write(gr, hasAuth ? 4 : 3);
     unsigned long t0 = millis();
     while (millis() - t0 < timeoutMs && cli.available() < 2) delay(5);
-    if (cli.available() < 2) { cli.stop(); return false; }
+    if (cli.available() < 2) { cli.stop(); addSysLog("PROXY", "SOCKS5 таймаут приветствия"); return false; }
     uint8_t m[2]; cli.read(m, 2);
-    if (m[0] != 0x05 || m[1] == 0xFF) { cli.stop(); return false; }
+    if (m[0] != 0x05 || m[1] == 0xFF) { cli.stop(); addSysLog("PROXY", "SOCKS5 отказ метода авторизации"); return false; }
     if (m[1] == 0x02) {
       uint8_t ap[64]; int a = 0; uint8_t uL = strlen(cfg.proxyUser), pL = strlen(cfg.proxyPass);
       ap[a++] = 0x01; ap[a++] = uL; memcpy(&ap[a], cfg.proxyUser, uL); a += uL;
@@ -432,7 +502,7 @@ bool connectViaProxy(WiFiClient &cli, const char* dstHost, uint16_t dstPort, uin
       cli.write(ap, a);
       t0 = millis(); while (millis() - t0 < timeoutMs && cli.available() < 2) delay(5);
       uint8_t ar[2] = {0}; if (cli.available() >= 2) cli.read(ar, 2);
-      if (ar[1] != 0x00) { cli.stop(); return false; }
+      if (ar[1] != 0x00) { cli.stop(); addSysLog("PROXY", "SOCKS5 неверный логин/пароль"); return false; }
     }
     uint8_t hL = strlen(dstHost), rq[96]; int q = 0;
     rq[q++] = 0x05; rq[q++] = 0x01; rq[q++] = 0x00; rq[q++] = 0x03; rq[q++] = hL;
@@ -440,9 +510,12 @@ bool connectViaProxy(WiFiClient &cli, const char* dstHost, uint16_t dstPort, uin
     rq[q++] = (dstPort >> 8) & 0xFF; rq[q++] = dstPort & 0xFF;
     cli.write(rq, q);
     t0 = millis(); while (millis() - t0 < timeoutMs && cli.available() < 4) delay(5);
-    if (cli.available() < 4) { cli.stop(); return false; }
+    if (cli.available() < 4) { cli.stop(); addSysLog("PROXY", "SOCKS5 таймаут туннеля до " + String(dstHost)); return false; }
     uint8_t cr[16]; int nR = cli.read(cr, sizeof(cr));
-    return (nR >= 4 && cr[1] == 0x00);
+    bool ok = (nR >= 4 && cr[1] == 0x00);
+    addSysLog("PROXY", "SOCKS5 -> " + String(dstHost) + ":" + String(dstPort) + (ok ? " OK" : (" Ошибка код=" + String(nR >= 2 ? cr[1] : -1))));
+    if (!ok) cli.stop();
+    return ok;
   }
   return false;
 }
@@ -503,7 +576,7 @@ uint32_t pbReadVarint(const uint8_t* b, size_t len, size_t &idx) {
   return res;
 }
 
-void sendMeshtasticFrame(uint32_t toNode, uint8_t portnum, const uint8_t* payload, size_t pLen, bool wantResp, uint32_t reqId);
+void sendMeshtasticFrame(uint32_t toNode, uint8_t portnum, const uint8_t* payload, size_t pLen, bool wantResp, uint32_t reqId = 0, uint32_t replyId = 0, bool isEmoji = false);
 void sendMeshtasticNodeInfo(bool wantResp, uint32_t toNode, uint32_t reqId);
 void sendMeshtasticPosition(bool wantResp, uint32_t toNode, uint32_t reqId);
 void sendMeshtasticTelemetry(bool isEnv, uint32_t toNode, uint32_t reqId);
@@ -513,13 +586,20 @@ void decodeMeshtasticData(uint32_t fromNode, uint32_t toNode, const uint8_t* pla
   char idBuf[SZ_16]; snprintf(idBuf, sizeof(idBuf), "!%08x", fromNode);
   String nodeId = String(idBuf), shortTag = nodeId.substring(nodeId.length() - 4);
   upsertLoraNode(nodeId, shortTag, via, NAN, NAN, NAN, rssi, snr, "", true);
-  uint32_t portnum = 0; bool wantResp = false; const uint8_t* payPtr = nullptr; size_t payLen = 0, i = 0;
+  uint32_t portnum = 0, replyId = 0, isEmoji = 0; bool wantResp = false; const uint8_t* payPtr = nullptr; size_t payLen = 0, i = 0;
   while (i < cLen) {
     uint32_t tag = pbReadVarint(plain, cLen, i); uint32_t f = tag >> 3, w = tag & 7;
-    if (w == 0) { uint32_t v = pbReadVarint(plain, cLen, i); if (f == 1) portnum = v; else if (f == 3) wantResp = (v != 0); }
-    else if (w == 2) { uint32_t l = pbReadVarint(plain, cLen, i); if (i + l <= cLen) { if (f == 2) { payPtr = &plain[i]; payLen = l; } i += l; } else break; }
-    else if (w == 5) i += 4; else if (w == 1) i += 8; else break;
+    if (w == 0) {
+      uint32_t v = pbReadVarint(plain, cLen, i);
+      if (f == 1) portnum = v; else if (f == 3) wantResp = (v != 0); else if (f == 7) isEmoji = v;
+    } else if (w == 2) {
+      uint32_t l = pbReadVarint(plain, cLen, i); if (i + l <= cLen) { if (f == 2) { payPtr = &plain[i]; payLen = l; } i += l; } else break;
+    } else if (w == 5) {
+      if (f == 6 && i + 4 <= cLen) memcpy(&replyId, &plain[i], 4);
+      i += 4;
+    } else if (w == 1) i += 8; else break;
   }
+
   if (portnum == 5 && payPtr && payLen >= 2) {
     uint32_t errCode = 0; size_t rp = 0;
     while (rp < payLen) { uint32_t t = pbReadVarint(payPtr, payLen, rp); if ((t & 7) == 0) { uint32_t v = pbReadVarint(payPtr, payLen, rp); if ((t >> 3) == 3) errCode = v; } else break; }
@@ -527,7 +607,7 @@ void decodeMeshtasticData(uint32_t fromNode, uint32_t toNode, const uint8_t* pla
   } else {
     addSysLog("MESH-PKT", nodeId + " port=" + String(portnum) + " len=" + String(payLen) + " via=" + via);
   }
-  if (via == "LoRa" && toNode == getOwnNodeNum() && pktId > 0) {
+  if (toNode == getOwnNodeNum() && pktId > 0) {
     if (portnum == 70) {
       uint8_t tr[SZ_64]; int tp = 0;
       if (payPtr && payLen > 0 && payLen < 48) { memcpy(tr, payPtr, payLen); tp = payLen; }
@@ -541,6 +621,7 @@ void decodeMeshtasticData(uint32_t fromNode, uint32_t toNode, const uint8_t* pla
       uint8_t ack[4] = { 0x18, 0x00 }; sendMeshtasticFrame(fromNode, 5, ack, 2, false, pktId);
     }
   }
+
   String sName = shortTag; bool hasKnownName = false, isIgn = false, isMut = false;
   for (const auto &n : state.loraNodes) {
     if (n.id == nodeId) {
@@ -555,24 +636,26 @@ void decodeMeshtasticData(uint32_t fromNode, uint32_t toNode, const uint8_t* pla
     bool isDm = (toNode == getOwnNodeNum());
     if (toNode == 0xFFFFFFFF || isDm) {
       String msg = ""; for (size_t k = 0; k < payLen; k++) msg += (char)payPtr[k];
-      uint8_t vBit = via.startsWith("MQTT") ? 2 : 1;
-      if (isDm && via == "LoRa") { extern void tryUnlockAdminByLora(int rssi, const String &msgText); tryUnlockAdminByLora(rssi, msg); }
-      String dispSender = isDm ? ("[ЛС] " + sName) : sName;
-      bool mergedDup = false;
-      for (int idx = (int)state.chatHistory.size() - 1; idx >= 0 && idx >= (int)state.chatHistory.size() - 12; idx--) {
-        if (state.chatHistory[idx].text == msg && (state.chatHistory[idx].sender == dispSender || state.chatHistory[idx].sender.endsWith(shortTag))) {
-          state.chatHistory[idx].viaMask |= vBit;
-          mergedDup = true;
-          break;
-        }
+      if (isEmoji == 1 && replyId > 0) {
+        addChatReaction(replyId, msg);
+        return;
       }
-      if (!mergedDup) {
-        addChatMessage(dispSender, msg, true, vBit);
-        if (isMut) state.newChatAlert = false;
-        if (cfg.forwardLoraToVoice && !isMut) forwardTextToPcGateway(sName, msg, true);
-      }
+      uint8_t vBit = (via == "MQTT3") ? 8 : ((via == "MQTT2") ? 4 : (via.startsWith("MQTT") ? 2 : ((via == getLora2BandTag()) ? 16 : 1)));
+      if (isDm && via.startsWith("LoRa")) { extern void tryUnlockAdminByLora(int rssi, const String &msgText); tryUnlockAdminByLora(rssi, msg); }
+      String chatPeer = isDm ? nodeId : String("broadcast");
+      addChatMessage(sName, msg, true, vBit, chatPeer, pktId);
+      if (isMut) state.newChatAlert = false;
+      if (cfg.forwardLoraToVoice && !isMut) forwardTextToPcGateway(sName, msg, true);
+      const char* stNm = (via == "MQTT3") ? "mq3" : ((via == "MQTT2") ? "mq2" : (via.startsWith("MQTT") ? "mq1" : "lora"));
+      uint8_t s1 = (via == "MQTT" || via == "MQTT1") ? 1 : 0;
+      uint8_t s2 = (via == "MQTT2") ? 1 : 0;
+      uint8_t s3 = (via == "MQTT3") ? 1 : 0;
+      uint8_t sl = via.startsWith("LoRa") ? 1 : 0;
+      uint32_t origTs = (uint32_t)(getActiveLocalTime() - cfg.gmtOffsetSec);
+      recordDtnPacket(stNm, pktId ? pktId : (uint32_t)random(100000, 99999999), origTs, via, sName, isDm ? getOwnNodeId() : "broadcast", msg, "", s1, s2, s3, sl);
     }
   }
+
  else if ((portnum == 4 || portnum == 73) && payPtr && payLen > 0) {
     String sn = "", ln = ""; size_t u = 0; uint8_t pk[SZ_32]; bool hasPk = false; uint8_t nRole = 0, nHw = 0;
     while (u < payLen) {
@@ -652,11 +735,7 @@ void decodeMeshtasticData(uint32_t fromNode, uint32_t toNode, const uint8_t* pla
         }
         if (nbNum != 0 && nbNum != 0xFFFFFFFF && nbNum != getOwnNodeNum()) {
           char nbBuf[SZ_16]; snprintf(nbBuf, sizeof(nbBuf), "!%08x", nbNum); String nbId = String(nbBuf);
-          bool ex = false; for (const auto &x : state.loraNodes) if (x.id == nbId) { ex = true; break; }
-          if (!ex) {
-            upsertLoraNode(nbId, nbId.substring(nbId.length() - 4), via, NAN, NAN, NAN, 0, nbSnr, "", true);
-            for (auto &x : state.loraNodes) if (x.id == nbId) { x.isHidden = true; prefs.begin("mesh_ai_hub", false); prefs.putBool(("hd_" + nbId).c_str(), true); prefs.end(); break; }
-          }
+          upsertLoraNode(nbId, nbId.substring(nbId.length() - 4), via, NAN, NAN, NAN, 0, nbSnr, "", true);
         }
       } else if (w == 0) pbReadVarint(payPtr, payLen, u); else if (w == 2) u += pbReadVarint(payPtr, payLen, u); else if (w == 5) u += 4; else if (w == 1) u += 8; else break;
     }
@@ -684,7 +763,55 @@ void decodeMeshtasticData(uint32_t fromNode, uint32_t toNode, const uint8_t* pla
     }
   }
 }
-void parseMqttServiceEnvelope(const uint8_t* b, size_t len) {
+void parseMqttJsonPacket(const char* jsonBuf, size_t len, const char* viaLabel = "MQTT") {
+  if (!cfg.loraChanDownlink || len < 15) return;
+  String s = String(jsonBuf);
+  auto jStr = [&](const char* k) -> String {
+    String pat = "\"" + String(k) + "\":\"";
+    int i = s.indexOf(pat); if (i < 0) return "";
+    i += pat.length(); int e = s.indexOf("\"", i);
+    return (e > i) ? s.substring(i, e) : "";
+  };
+  auto jNum = [&](const char* k) -> double {
+    String pat = "\"" + String(k) + "\":";
+    int i = s.indexOf(pat); if (i < 0) return NAN;
+    i += pat.length(); while (i < (int)s.length() && s[i] == ' ') i++;
+    return atof(s.substring(i, i + 20).c_str());
+  };
+  String sender = jStr("sender");
+  uint32_t fromNum = (uint32_t)jNum("from");
+  if (sender.length() == 0 && fromNum > 0) {
+    char idB[SZ_16]; snprintf(idB, sizeof(idB), "!%08x", fromNum); sender = String(idB);
+  }
+  if (sender.length() < 2 || sender == getOwnNodeId()) return;
+  String pType = jStr("type");
+  String shortTag = sender.substring(sender.length() > 4 ? sender.length() - 4 : 0);
+  if (pType == "nodeinfo") {
+    String sn = jStr("shortname"), ln = jStr("longname");
+    if (sn.length() == 0) sn = shortTag;
+    upsertLoraNode(sender, sn, viaLabel, NAN, NAN, NAN, 0, 0.0f, ln);
+  } else if (pType == "position") {
+    double latI = jNum("latitude_i"), lonI = jNum("longitude_i"), alt = jNum("altitude");
+    upsertLoraNode(sender, shortTag, viaLabel, NAN, NAN, NAN, 0, 0.0f, "", true);
+    if (!isnan(latI) && !isnan(lonI) && (latI != 0 || lonI != 0)) {
+      for (auto &n : state.loraNodes) if (n.id == sender) { n.lat = latI / 10000000.0; n.lon = lonI / 10000000.0; if (!isnan(alt)) n.alt = (int32_t)alt; nodeDbDirty = true; break; }
+    }
+  } else if (pType == "telemetry") {
+    double t = jNum("temperature"), h = jNum("relative_humidity"), p = jNum("barometric_pressure");
+    float pMm = isnan(p) ? NAN : (float)(p * 0.750062);
+    upsertLoraNode(sender, shortTag, viaLabel, (float)t, (float)h, pMm, 0, 0.0f, "", true);
+  } else if (pType == "text") {
+    String txt = jStr("text");
+    if (txt.length() > 0) {
+      upsertLoraNode(sender, shortTag, viaLabel, NAN, NAN, NAN, 0, 0.0f, "", true);
+      String sName = shortTag;
+      for (const auto &n : state.loraNodes) if (n.id == sender) { sName = (n.aliasName.length() > 0) ? n.aliasName : n.shortName; break; }
+      addChatMessage(sName, txt, true, 2, "broadcast", 0);
+    }
+  }
+}
+
+void parseMqttServiceEnvelope(const uint8_t* b, size_t len, const char* viaLabel = "MQTT") {
   if (!cfg.loraChanDownlink) return;
   size_t i = 0; const uint8_t* mp = nullptr; size_t mpLen = 0; String gwId = "";
   while (i < len) {
@@ -699,7 +826,6 @@ void parseMqttServiceEnvelope(const uint8_t* b, size_t len) {
     } else if (w == 0) pbReadVarint(b, len, i); else break;
   }
   if (!mp || mpLen == 0) return;
-  String viaLabel = "MQTT";
   uint32_t fromId = 0, toId = 0xFFFFFFFF, pktId = 0;
   const uint8_t* decPtr = nullptr; size_t decLen = 0;
   const uint8_t* encPtr = nullptr; size_t encLen = 0;
@@ -734,9 +860,121 @@ void parseMqttServiceEnvelope(const uint8_t* b, size_t len) {
   }
 }
 
+void serviceSingleExtraMqtt(bool en, const char* srv, uint16_t prt, const char* usr, const char* pas, const char* top,
+                            WiFiClient &cli, bool &stConn, unsigned long &lastTry, unsigned long &lastPing, const char* tag) {
+  if (!en || WiFi.status() != WL_CONNECTED || strlen(srv) == 0) { if (cli.connected()) cli.stop(); stConn = false; return; }
+  if (!cli.connected()) {
+    stConn = false;
+    if (millis() - lastTry < 20000UL) return;
+    lastTry = millis();
+    uint16_t usePort = prt ? prt : 1883;
+    String viaP = (cfg.proxyType > 0 && strlen(cfg.proxyHost) > 0) ? (" через Proxy " + String(cfg.proxyHost)) : " (Прямой)";
+    if (!connectViaProxy(cli, srv, usePort, 1200)) {
+      addSysLog(tag, "Ошибка подключения к " + String(srv) + ":" + String(usePort) + viaP);
+      return;
+    }
+    uint8_t pkt[SZ_256]; int pos = 0;
+    pkt[pos++] = 0x10; pkt[pos++] = 0; pkt[pos++] = 0x00; pkt[pos++] = 0x04;
+    pkt[pos++] = 'M'; pkt[pos++] = 'Q'; pkt[pos++] = 'T'; pkt[pos++] = 'T'; pkt[pos++] = 0x04;
+    bool hasAuth = (strlen(usr) > 0);
+    pkt[pos++] = hasAuth ? 0xC2 : 0x02; pkt[pos++] = 0x00; pkt[pos++] = 0x3C;
+    String cid = String(tag) + "_" + String(cfg.nodeShortName) + "_" + String(random(100, 999));
+    mqttWriteUtf8(pkt, pos, cid.c_str());
+    if (hasAuth) { mqttWriteUtf8(pkt, pos, usr); mqttWriteUtf8(pkt, pos, pas); }
+    pkt[IDX_1] = pos - 2; cli.write(pkt, pos); delay(60);
+    if (cli.available() >= 4) {
+      uint8_t ack[SZ_16]; cli.read(ack, 4);
+      if (ack[IDX_0] == 0x20 && ack[IDX_3] == 0x00) {
+        stConn = true; lastPing = millis();
+        uint8_t sub[SZ_256]; int sPos = 0; sub[sPos++] = 0x82; sub[sPos++] = 0; sub[sPos++] = 0x00; sub[sPos++] = 0x01;
+        String subTop = String(top); subTop.trim();
+        if (!subTop.endsWith("#")) { if (!subTop.endsWith("/")) subTop += "/"; subTop += "#"; }
+        mqttWriteUtf8(sub, sPos, subTop.c_str()); sub[sPos++] = 0x00; sub[IDX_1] = sPos - 2;
+        cli.write(sub, sPos);
+        addSysLog(tag, "Подключено к " + String(srv));
+        return;
+      }
+    }
+    cli.stop(); return;
+  }
+  stConn = true;
+  if (millis() - lastPing >= 25000UL) { lastPing = millis(); uint8_t ping[IDX_2] = { 0xC0, 0x00 }; cli.write(ping, 2); }
+  while (cli.available() >= 2) {
+    uint8_t hdr = cli.read();
+    uint32_t mult = 1, remLen = 0; uint8_t dig = 0;
+    do { if (!cli.available()) return; dig = cli.read(); remLen += (dig & 127) * mult; mult *= 128; } while ((dig & 128) != 0);
+    if (remLen > 4000) { while (remLen-- > 0 && cli.available()) cli.read(); continue; }
+    static uint8_t buf[4096]; uint32_t readCnt = 0; unsigned long t0 = millis();
+    while (readCnt < remLen && (millis() - t0 < 250)) if (cli.available()) buf[readCnt++] = cli.read();
+    if ((hdr & 0xF0) == 0x30 && readCnt > 4) {
+      uint16_t tLen = (buf[IDX_0] << 8) | buf[IDX_1];
+      if (2 + tLen < (int)readCnt) {
+        const uint8_t* pay = &buf[2 + tLen]; size_t paySz = readCnt - (2 + tLen);
+        if (pay[IDX_0] == '{') parseMqttJsonPacket((const char*)pay, paySz, tag);
+        else parseMqttServiceEnvelope(pay, paySz, tag);
+      }
+
+    }
+  }
+}
+
+void flushDtnSpoolStep() {
+  return;
+  bool c1 = cfg.mqttEnabled && cfg.mqttBridgeLora && state.mqttConnected && mqttNetClient.connected();
+  bool c2 = cfg.mqtt2Enabled && cfg.mqtt2BridgeLora && state.mqtt2Connected && mqttNetClient2.connected();
+  bool c3 = (cfg.mqtt3Mode == 1) && cfg.mqtt3BridgeLora && state.mqtt3Connected && mqttNetClient3.connected();
+  if (!c1 && !c2 && !c3) return;
+  fs::FS* fs = getDtnFs();
+  if (!fs) return;
+  String fp = getDtnDayDir(0) + "/lora.jsonl";
+  if (!fs->exists(fp)) return;
+  File f = fs->open(fp, FILE_READ);
+  if (!f) return;
+  std::vector<String> lines; bool changed = false;
+  while (f.available()) {
+    String ln = f.readStringUntil('\n'); ln.trim();
+    if (ln.length() < 10) continue;
+    bool need1 = c1 && (ln.indexOf("\"s1\":0") > 0);
+    bool need2 = c2 && (ln.indexOf("\"s2\":0") > 0);
+    bool need3 = c3 && (ln.indexOf("\"s3\":0") > 0);
+    if (!changed && (need1 || need2 || need3)) {
+      int bi = ln.indexOf("\"b64\":\"");
+      if (bi > 0) {
+        bi += 7; int be = ln.indexOf("\"", bi);
+        String b64 = (be > bi) ? ln.substring(bi, be) : "";
+        if (b64.length() > 8) {
+          uint8_t raw[SZ_256]; size_t rLen = 0;
+          if (mbedtls_base64_decode(raw, sizeof(raw), &rLen, (const uint8_t*)b64.c_str(), b64.length()) == 0 && rLen > 0) {
+            String chName = (strlen(cfg.loraChanName) > 0) ? String(cfg.loraChanName) : String("LongFast");
+            String subT = "2/e/" + chName + "/" + getOwnNodeId();
+            if (need1 && mqttPublishRawTo(mqttNetClient, cfg.mqttTopic, subT, raw, rLen)) { ln.replace("\"s1\":0", "\"s1\":1"); changed = true; }
+            if (need2 && mqttPublishRawTo(mqttNetClient2, cfg.mqtt2Topic, subT, raw, rLen)) { ln.replace("\"s2\":0", "\"s2\":1"); changed = true; }
+            if (need3 && mqttPublishRawTo(mqttNetClient3, cfg.mqtt3Topic, subT, raw, rLen)) { ln.replace("\"s3\":0", "\"s3\":1"); changed = true; }
+          }
+        }
+      }
+    }
+    lines.push_back(ln);
+  }
+  f.close();
+  if (changed) {
+    File fw = fs->open(fp, FILE_WRITE);
+    if (fw) { for (const auto &l : lines) fw.println(l); fw.close(); }
+    refreshDtnPendingCounters();
+  }
+}
+
 void handleMqttLoop() {
-  if (!cfg.mqttEnabled || WiFi.status() != WL_CONNECTED || !state.hasInternet) { state.mqttConnected = false; return; }
+  handleLocalMqttBroker();
+  serviceSingleExtraMqtt(cfg.mqtt2Enabled, cfg.mqtt2Server, cfg.mqtt2Port, cfg.mqtt2User, cfg.mqtt2Pass, cfg.mqtt2Topic,
+                         mqttNetClient2, state.mqtt2Connected, lastMqtt2AttemptMs, lastMqtt2PingMs, "MQTT2");
+  serviceSingleExtraMqtt(cfg.mqtt3Mode == 1, cfg.mqtt3Server, cfg.mqtt3Port, cfg.mqtt3User, cfg.mqtt3Pass, cfg.mqtt3Topic,
+                         mqttNetClient3, state.mqtt3Connected, lastMqtt3AttemptMs, lastMqtt3PingMs, "MQTT3");
+  if (cfg.mqtt3Mode == 2) state.mqtt3Connected = localMqttSrvStarted;
+  flushDtnSpoolStep();
+  if (!cfg.mqttEnabled || WiFi.status() != WL_CONNECTED) { if (mqttNetClient.connected()) mqttNetClient.stop(); state.mqttConnected = false; return; }
   if (!mqttNetClient.connected()) { state.mqttConnected = false; connectMqttBroker(); return; }
+  state.mqttConnected = true; state.hasInternet = true;
   if (millis() - lastMqttPingMs >= 25000UL) {
     lastMqttPingMs = millis(); uint8_t ping[IDX_2] = { 0xC0, 0x00 }; mqttNetClient.write(ping, 2);
   }
@@ -744,16 +982,18 @@ void handleMqttLoop() {
     uint8_t hdr = mqttNetClient.read();
     uint32_t mult = 1, remLen = 0; uint8_t dig = 0;
     do { if (!mqttNetClient.available()) return; dig = mqttNetClient.read(); remLen += (dig & 127) * mult; mult *= 128; } while ((dig & 128) != 0);
-    if (remLen > 1000) { while (remLen-- > 0 && mqttNetClient.available()) mqttNetClient.read(); continue; }
-    uint8_t buf[SZ_1024]; uint32_t readCnt = 0; unsigned long t0 = millis();
-    while (readCnt < remLen && (millis() - t0 < 150)) if (mqttNetClient.available()) buf[readCnt++] = mqttNetClient.read();
+    if (remLen > 4000) { while (remLen-- > 0 && mqttNetClient.available()) mqttNetClient.read(); continue; }
+    static uint8_t buf[4096]; uint32_t readCnt = 0; unsigned long t0 = millis();
+    while (readCnt < remLen && (millis() - t0 < 250)) if (mqttNetClient.available()) buf[readCnt++] = mqttNetClient.read();
     buf[readCnt] = 0;
     if ((hdr & 0xF0) == 0x30 && readCnt > 4) {
       uint16_t tLen = (buf[IDX_0] << 8) | buf[IDX_1];
       if (2 + tLen < (int)readCnt) {
         const uint8_t* pay = &buf[2 + tLen]; size_t paySz = readCnt - (2 + tLen);
-        if (pay[IDX_0] != '{') parseMqttServiceEnvelope(pay, paySz);
+        if (pay[IDX_0] == '{') parseMqttJsonPacket((const char*)pay, paySz, "MQTT");
+        else parseMqttServiceEnvelope(pay, paySz, "MQTT");
       }
+
     }
   }
 }
@@ -799,7 +1039,12 @@ String getLoraDynLine(uint16_t irq) {
 
 bool initLoraModule() {
   ensureMeshPkiKeys(false);
-  if (!cfg.loraEnabled) { loraReady = false; return false; }
+  SPISettings slowSpi(2000000, MSBFIRST, SPI_MODE0);
+  const float tcxoVolts[5] = { 0.0f, 1.8f, 2.4f, 3.0f, 3.3f };
+  if (cfg.lora1ChipType == 0) cfg.loraEnabled = false;
+  if (cfg.lora2ChipType == 0) cfg.lora2Enabled = false;
+  if (!cfg.loraEnabled && !cfg.lora2Enabled) { loraReady = false; lora2Ready = false; state.loraDebug = "OFF"; state.lora2Debug = "OFF"; return false; }
+  if (cfg.loraEnabled) {
   if (cfg.loraVextPin > 0 && cfg.loraVextPin != 255) { pinMode(cfg.loraVextPin, OUTPUT); digitalWrite(cfg.loraVextPin, LOW); delay(15); }
   if (cfg.loraFemPwrPin > 0 && cfg.loraFemPwrPin != 255) { pinMode(cfg.loraFemPwrPin, OUTPUT); digitalWrite(cfg.loraFemPwrPin, HIGH); }
   if (cfg.loraFemCsdPin > 0 && cfg.loraFemCsdPin != 255) { pinMode(cfg.loraFemCsdPin, OUTPUT); digitalWrite(cfg.loraFemCsdPin, HIGH); }
@@ -808,7 +1053,6 @@ bool initLoraModule() {
   if (hasRxPin && !twoPinFem) { pinMode(cfg.loraFemRxPin, OUTPUT); digitalWrite(cfg.loraFemRxPin, LOW); }
   pinMode(cfg.loraDio1Pin, INPUT);
   loraSpi.begin(cfg.loraSckPin, cfg.loraMisoPin, cfg.loraMosiPin, cfg.loraCsPin);
-  SPISettings slowSpi(2000000, MSBFIRST, SPI_MODE0);
   loraHal = new Module(cfg.loraCsPin, cfg.loraDio1Pin, cfg.loraRstPin, cfg.loraBusyPin, loraSpi, slowSpi);
   radio = new MeshSX1262(loraHal);
   if (twoPinFem) {
@@ -829,45 +1073,118 @@ bool initLoraModule() {
       case 6: bw = 250.0f; sf = 8;  cr = 5; break; case 7: bw = 500.0f; sf = 7;  cr = 5; break;
     }
   }
-  const float tcxoVolts[5] = { 0.0f, 1.8f, 2.4f, 3.0f, 3.3f };
   uint8_t tIdx = (cfg.loraTcxo < 5) ? cfg.loraTcxo : 1;
   float slotMHz = (cfg.loraChanNum > 0) ? ((cfg.loraChanNum - 1) * (bw / 1000.0f)) : 0.0f;
   float realFreq = cfg.loraFreq + slotMHz + (cfg.loraFreqOffset / 1000.0f);
   int st = radio->begin(realFreq, bw, sf, cr, 0x2B, cfg.loraTxPower, 16, tcxoVolts[tIdx], cfg.loraUseLdo);
   if (st == RADIOLIB_ERR_NONE) {
-    radio->calibrateImage(realFreq);
-    radio->setCRC(true);
     radio->setPreambleLength(16);
-    radio->setCurrentLimit(140.0); radio->setDio2AsRfSwitch(true);
+    if (cfg.loraUseLdo) radio->setRegulatorLDO();
+    radio->setCurrentLimit(140.0);
+    radio->setCRC(2);
+    radio->setDio2AsRfSwitch(true);
     if (cfg.loraLdro == 1) radio->forceLDRO(false); else if (cfg.loraLdro == 2) radio->forceLDRO(true);
-    curRxBoostOn = (cfg.loraRxBoost == 1);
+    curRxBoostOn = (cfg.loraRxBoost != 0);
     radio->setRxBoostedGainMode(curRxBoostOn);
     radio->setDio1Action(onLoraDio1Rise); radio->startReceive();
-    loraReady = true; state.loraDebug = "SX1262 OK (" + String(realFreq, 3) + " MHz)";
-  } else {
-    loraReady = false; state.loraDebug = "ERR: " + String(st);
+    loraReady = true; state.loraDebug = String(getLora1ChipName()) + " OK (" + String(realFreq, 3) + " MHz)";
   }
+ else {
+    loraReady = false; state.loraDebug = String(getLora1ChipName()) + " ERR: " + String(st);
+  }
+
   addSysLog("LORA", "Init st=" + String(st) + " Freq=" + String(realFreq, 4) + (cfg.loraUseLdo ? " LDO" : " DCDC") + "\n" + getLoraConstLine(realFreq, bw, sf, cr));
-  return loraReady;
+  }
+  if (cfg.lora2Enabled && cfg.lora2CsPin > 0 && cfg.lora2CsPin != 255) {
+    if (cfg.lora2FemPwrPin > 0 && cfg.lora2FemPwrPin != 255) { pinMode(cfg.lora2FemPwrPin, OUTPUT); digitalWrite(cfg.lora2FemPwrPin, HIGH); }
+    if (cfg.lora2FemCsdPin > 0 && cfg.lora2FemCsdPin != 255) { pinMode(cfg.lora2FemCsdPin, OUTPUT); digitalWrite(cfg.lora2FemCsdPin, HIGH); }
+    bool hasRx2 = (cfg.lora2FemRxPin > 0 && cfg.lora2FemRxPin != 255);
+    bool twoPin2 = hasRx2 && (cfg.lora2FemTxPin > 0 && cfg.lora2FemTxPin != 255);
+    if (hasRx2 && !twoPin2) { pinMode(cfg.lora2FemRxPin, OUTPUT); digitalWrite(cfg.lora2FemRxPin, LOW); }
+    pinMode(cfg.lora2Dio1Pin, INPUT);
+    bool shareSpi = (cfg.lora2SckPin == 0 || cfg.lora2SckPin == cfg.loraSckPin);
+    SPIClass* s2Ptr = shareSpi ? &loraSpi : &loraSpi2;
+    if (!shareSpi) loraSpi2.begin(cfg.lora2SckPin, cfg.lora2MisoPin, cfg.lora2MosiPin, cfg.lora2CsPin);
+    loraHal2 = new Module(cfg.lora2CsPin, cfg.lora2Dio1Pin, cfg.lora2RstPin, cfg.lora2BusyPin, *s2Ptr, slowSpi);
+    float bw2 = 250.0f; uint8_t sf2 = 11, cr2 = 5;
+    if (cfg.lora2CustomModem) { bw2 = cfg.lora2Bw; sf2 = cfg.lora2Sf; cr2 = cfg.lora2Cr; }
+    else {
+      switch (cfg.lora2ModemPreset) {
+        case 0: bw2 = 250.0f; sf2 = 11; cr2 = 5; break; case 1: bw2 = 125.0f; sf2 = 12; cr2 = 8; break;
+        case 2: bw2 = 125.0f; sf2 = 11; cr2 = 8; break; case 3: bw2 = 250.0f; sf2 = 9;  cr2 = 5; break;
+        case 4: bw2 = 250.0f; sf2 = 7;  cr2 = 5; break; case 5: bw2 = 125.0f; sf2 = 10; cr2 = 5; break;
+        case 6: bw2 = 250.0f; sf2 = 8;  cr2 = 5; break; case 7: bw2 = 500.0f; sf2 = 7;  cr2 = 5; break;
+      }
+    }
+    float slot2 = (cfg.lora2ChanNum > 0) ? ((cfg.lora2ChanNum - 1) * (bw2 / 1000.0f)) : 0.0f;
+    float f2 = cfg.lora2Freq + slot2 + (cfg.lora2FreqOffset / 1000.0f);
+    int st2 = -1;
+    if (cfg.lora2ChipType == 3) {
+      SX1278* r78 = new SX1278(loraHal2);
+      st2 = r78->begin(f2, bw2, sf2, cr2, 0x2B, cfg.lora2TxPower, 16);
+      if (st2 == RADIOLIB_ERR_NONE) { r78->setCRC(true); r78->setDio0Action(onLora2Dio1Rise, RISING); r78->startReceive(); }
+      radio2 = r78;
+    } else {
+      MeshSX1262* r62 = new MeshSX1262(loraHal2);
+      if (twoPin2) {
+        static uint32_t rfPins2[Module::RFSWITCH_MAX_PINS] = { RADIOLIB_NC, RADIOLIB_NC, RADIOLIB_NC, RADIOLIB_NC, RADIOLIB_NC };
+        rfPins2[0] = cfg.lora2FemRxPin; rfPins2[1] = cfg.lora2FemTxPin;
+        static const Module::RfSwitchMode_t rfTable2[] = {
+          { Module::MODE_IDLE, { LOW, LOW } }, { Module::MODE_RX, { LOW, LOW } }, { Module::MODE_TX, { HIGH, HIGH } }, END_OF_MODE_TABLE
+        };
+        r62->setRfSwitchTable(rfPins2, rfTable2);
+      }
+      st2 = r62->begin(f2, bw2, sf2, cr2, 0x2B, cfg.lora2TxPower, 16, tcxoVolts[(cfg.lora2Tcxo < 5) ? cfg.lora2Tcxo : 1], cfg.lora2UseLdo);
+      if (st2 == RADIOLIB_ERR_NONE) {
+        r62->calibrateImage(f2); r62->setCRC(true); r62->setPreambleLength(16);
+        r62->setCurrentLimit(140.0); r62->setDio2AsRfSwitch(true);
+        r62->setRxBoostedGainMode(cfg.lora2RxBoost == 1);
+        r62->setDio1Action(onLora2Dio1Rise); r62->startReceive();
+      }
+      radio2 = r62;
+    }
+    if (st2 == RADIOLIB_ERR_NONE) {
+      lora2Ready = true; state.lora2Debug = String(getLora2ChipName()) + " OK (" + String(f2, 3) + " MHz)";
+    } else {
+      lora2Ready = false; state.lora2Debug = String(getLora2ChipName()) + " ERR: " + String(st2);
+    }
+    addSysLog("LORA2", "Init st=" + String(st2) + " Chip=" + String(getLora2ChipName()) + " Freq=" + String(f2, 4));
+  } else {
+    lora2Ready = false; state.lora2Debug = "OFF";
+  }
+  return loraReady || lora2Ready;
+}
+
+void sendLora2RawBytes(uint8_t* data, size_t len) {
+  if (!lora2Ready || !cfg.lora2Enabled || !cfg.lora2TxEnabled || radio2 == nullptr) return;
+  bool onePin2 = (cfg.lora2FemRxPin > 0 && cfg.lora2FemRxPin != 255) && (cfg.lora2FemTxPin == 0 || cfg.lora2FemTxPin == 255);
+  if (onePin2) digitalWrite(cfg.lora2FemRxPin, HIGH);
+  radio2->standby();
+  if (radio2->transmit(data, len) == RADIOLIB_ERR_NONE) {
+    state.lora2TxCount++; state.ledLoraFlashUntil = millis() + 50UL; state.ledLoraTxFlashUntil = millis() + 90UL;
+  }
+  if (onePin2) digitalWrite(cfg.lora2FemRxPin, LOW);
+  radio2->startReceive(); lora2RxFlag = false;
 }
 
 void sendLoraRawBytes(uint8_t* data, size_t len) {
-  if (!loraReady || !cfg.loraEnabled || !cfg.loraTxEnabled) return;
-  bool onePinCtx = (cfg.loraFemRxPin > 0 && cfg.loraFemRxPin != 255) && (cfg.loraFemTxPin == 0 || cfg.loraFemTxPin == 255);
-  if (onePinCtx) digitalWrite(cfg.loraFemRxPin, HIGH);
-  radio->standby();
-  if (radio->transmit(data, len) == RADIOLIB_ERR_NONE) {
-    state.loraTxCount++; state.ledLoraFlashUntil = millis() + 50UL; state.ledLoraTxFlashUntil = millis() + 90UL;
-    uint32_t toNode = 0; if (len >= 4) memcpy(&toNode, data, 4);
-    char b[SZ_64]; snprintf(b, sizeof(b), "TX %dB -> %s", (int)len, (toNode == 0xFFFFFFFF) ? "ALL" : String(toNode, HEX).c_str());
-    pushLoraLog(state.loraTxLog, String(b));
+  if (loraReady && cfg.loraEnabled && cfg.loraTxEnabled) {
+    bool onePinCtx = (cfg.loraFemRxPin > 0 && cfg.loraFemRxPin != 255) && (cfg.loraFemTxPin == 0 || cfg.loraFemTxPin == 255);
+    if (onePinCtx) digitalWrite(cfg.loraFemRxPin, HIGH);
+    radio->standby();
+    if (radio->transmit(data, len) == RADIOLIB_ERR_NONE) {
+      state.loraTxCount++; state.ledLoraFlashUntil = millis() + 50UL; state.ledLoraTxFlashUntil = millis() + 90UL;
+      uint32_t toNode = 0; if (len >= 4) memcpy(&toNode, data, 4);
+      char b[SZ_64]; snprintf(b, sizeof(b), "TX %dB -> %s", (int)len, (toNode == 0xFFFFFFFF) ? "ALL" : String(toNode, HEX).c_str());
+      pushLoraLog(state.loraTxLog, String(b));
+    }
+    if (onePinCtx) digitalWrite(cfg.loraFemRxPin, LOW);
+    radio->startReceive(); loraRxFlag = false;
   }
-  if (onePinCtx) digitalWrite(cfg.loraFemRxPin, LOW);
-  radio->startReceive(); loraRxFlag = false;
+  if (lora2Ready && cfg.lora2Enabled && cfg.lora2TxEnabled) sendLora2RawBytes(data, len);
 }
 
-void publishMqttServiceEnvelope(uint32_t toNode, uint32_t pktId, const uint8_t* encData, size_t encLen) {
-  if (!cfg.mqttEnabled || !state.mqttConnected || !cfg.loraChanUplink) return;
+void publishMqttServiceEnvelope(uint32_t toNode, uint32_t pktId, const uint8_t* encData, size_t encLen, const String &txtNote = "") {
   uint32_t fromId = getOwnNodeNum(); String ownId = getOwnNodeId();
   String chName = (strlen(cfg.loraChanName) > 0) ? String(cfg.loraChanName) : String("LongFast");
   uint8_t hop = (cfg.loraHopLimit > 7) ? 3 : cfg.loraHopLimit;
@@ -877,15 +1194,34 @@ void publishMqttServiceEnvelope(uint32_t toNode, uint32_t pktId, const uint8_t* 
   mp[m++] = 0x2A; pbWriteVarint(mp, m, encLen); memcpy(&mp[m], encData, encLen); m += encLen;
   mp[m++] = 0x35; memcpy(&mp[m], &pktId, 4); m += 4;
   mp[m++] = 0x48; mp[m++] = hop; mp[m++] = 0x78; mp[m++] = hop;
-  mp[m++] = 0x98; mp[m++] = 0x01; mp[m++] = (toNode == 0xFFFFFFFF) ? 0x00 : (uint8_t)(toNode & 0xFF);
+  mp[m++] = 0x98; mp[m++] = 0x01; mp[m++] = (uint8_t)(fromId & 0xFF);
   uint8_t env[SZ_512]; int e = 0;
   env[e++] = 0x0A; pbWriteVarint(env, e, m); memcpy(&env[e], mp, m); e += m;
   env[e++] = 0x12; env[e++] = chName.length(); memcpy(&env[e], chName.c_str(), chName.length()); e += chName.length();
   env[e++] = 0x1A; env[e++] = ownId.length(); memcpy(&env[e], ownId.c_str(), ownId.length()); e += ownId.length();
+  char b64Env[440] = {0}; size_t b64Len = 0;
+  mbedtls_base64_encode((uint8_t*)b64Env, sizeof(b64Env), &b64Len, env, e);
+  uint8_t d1 = (cfg.mqttEnabled && state.mqttConnected && cfg.loraChanUplink) ? 1 : 0;
+  uint8_t d2 = (cfg.mqtt2Enabled && state.mqtt2Connected && cfg.loraChanUplink) ? 1 : 0;
+  uint8_t d3 = (cfg.mqtt3Mode > 0 && (state.mqtt3Connected || localMqttSrvStarted) && cfg.loraChanUplink) ? 1 : 0;
+  char tStr[16]; snprintf(tStr, sizeof(tStr), "!%08x", toNode);
+  uint32_t origTs = (uint32_t)(getActiveLocalTime() - cfg.gmtOffsetSec);
+  recordDtnPacket("lora", pktId, origTs, "TX", ownId, (toNode == 0xFFFFFFFF) ? "broadcast" : String(tStr), txtNote, String(b64Env), d1, d2, d3, 1);
+  if (!cfg.loraChanUplink) return;
   mqttPublishBytes("2/e/" + chName + "/" + ownId, env, e);
 }
 
-void sendMeshtasticFrame(uint32_t toNode, uint8_t portnum, const uint8_t* payload, size_t pLen, bool wantResp, uint32_t reqId = 0) {
+static uint32_t seenPktRing[48] = {0};
+static uint8_t seenPktPos = 0;
+bool isDuplicateMeshPkt(uint32_t pktId) {
+  if (pktId == 0) return false;
+  for (int i = 0; i < 48; i++) if (seenPktRing[i] == pktId) return true;
+  seenPktRing[seenPktPos] = pktId;
+  seenPktPos = (seenPktPos + 1) % 48;
+  return false;
+}
+
+void sendMeshtasticFrame(uint32_t toNode, uint8_t portnum, const uint8_t* payload, size_t pLen, bool wantResp, uint32_t reqId, uint32_t replyId, bool isEmoji) {
   if (pLen > 195) return;
   uint32_t fromId = getOwnNodeNum(), pktId = (uint32_t)esp_random();
   uint8_t key[IDX_16], chHash = 0; getActiveChannelKey(key, chHash);
@@ -896,6 +1232,8 @@ void sendMeshtasticFrame(uint32_t toNode, uint8_t portnum, const uint8_t* payloa
   }
   if (wantResp) { plain[p++] = 0x18; plain[p++] = 0x01; }
   if (reqId > 0) { plain[p++] = 0x35; memcpy(&plain[p], &reqId, 4); p += 4; }
+  if (replyId > 0) { plain[p++] = 0x3D; memcpy(&plain[p], &replyId, 4); p += 4; }
+  if (isEmoji) { plain[p++] = 0x40; plain[p++] = 0x01; }
   if (cfg.loraOkToMqtt) { plain[p++] = 0x48; plain[p++] = 0x01; }
   uint8_t hop = (cfg.loraHopLimit > 7) ? 3 : cfg.loraHopLimit;
   uint8_t frame[SZ_256]; memset(frame, 0, sizeof(frame));
@@ -916,7 +1254,11 @@ void sendMeshtasticFrame(uint32_t toNode, uint8_t portnum, const uint8_t* payloa
   }
   if (!usedPkc) cryptMeshtasticPayload(pktId, fromId, plain, &frame[IDX_16], p);
   if (loraReady && cfg.loraEnabled && cfg.loraTxEnabled) sendLoraRawBytes(frame, IDX_16 + encLen);
-  if (cfg.mqttEnabled && cfg.mqttBridgeLora && cfg.loraChanUplink) publishMqttServiceEnvelope(toNode, pktId, &frame[IDX_16], encLen);
+  String tNote = ((portnum == 1 || portnum == 66) && payload && pLen > 0) ? String((const char*)payload, min((size_t)120, pLen)) : ("[Port " + String(portnum) + "]");
+  if (wantResp || (cfg.mqttEnabled && cfg.mqttBridgeLora) || (cfg.mqtt2Enabled && cfg.mqtt2BridgeLora) || (cfg.mqtt3Mode > 0 && cfg.mqtt3BridgeLora)) {
+    publishMqttServiceEnvelope(toNode, pktId, &frame[IDX_16], encLen, tNote);
+  }
+
 }
 
 void sendMeshtasticNodeInfo(bool wantResp, uint32_t toNode = 0xFFFFFFFF, uint32_t reqId = 0) {
@@ -937,14 +1279,18 @@ void sendMeshtasticNodeInfo(bool wantResp, uint32_t toNode = 0xFFFFFFFF, uint32_
   u[p++] = 0x28; u[p++] = hwModel;
   if (cfg.loraUnlicensed) { u[p++] = 0x30; u[p++] = 0x01; }
   if (cfg.loraRole > 0) { u[p++] = 0x38; pbWriteVarint(u, p, cfg.loraRole); }
-  if (!wantResp) {
-    uint8_t pub[SZ_32]; size_t dLen = 0;
-    if (mbedtls_base64_decode(pub, SZ_32, &dLen, (const uint8_t*)cfg.loraPubKey, strlen(cfg.loraPubKey)) == 0 && dLen == SZ_32) {
-      u[p++] = 0x42; u[p++] = SZ_32; memcpy(&u[p], pub, SZ_32); p += SZ_32;
-    }
+  uint8_t pub[SZ_32]; size_t dLen = 0;
+  if (mbedtls_base64_decode(pub, SZ_32, &dLen, (const uint8_t*)cfg.loraPubKey, strlen(cfg.loraPubKey)) == 0 && dLen == SZ_32) {
+    u[p++] = 0x42; u[p++] = SZ_32; memcpy(&u[p], pub, SZ_32); p += SZ_32;
   }
   sendMeshtasticFrame(toNode, 4, u, p, wantResp, reqId);
+  if ((wantResp || cfg.mqttBridgeLora) && cfg.loraChanUplink) {
+    String chName = (strlen(cfg.loraChanName) > 0) ? String(cfg.loraChanName) : String("LongFast");
+    String j = "{\"from\":" + String(getOwnNodeNum()) + ",\"sender\":\"" + ownId + "\",\"type\":\"nodeinfo\",\"payload\":{\"id\":\"" + ownId + "\",\"longname\":\"" + lName + "\",\"shortname\":\"" + sName + "\"}}";
+    mqttPublishJson("2/json/" + chName + "/" + ownId, j);
+  }
 }
+
 void sendMeshtasticPosition(bool wantResp = false, uint32_t toNode = 0xFFFFFFFF, uint32_t reqId = 0) {
   int32_t latI = (int32_t)(state.curLat * 10000000.0);
   int32_t lonI = (int32_t)(state.curLon * 10000000.0);
@@ -957,7 +1303,14 @@ void sendMeshtasticPosition(bool wantResp = false, uint32_t toNode = 0xFFFFFFFF,
   if (nowUtc > 0) { posBuf[p++] = 0x25; memcpy(&posBuf[p], &nowUtc, 4); p += 4; }
   posBuf[p++] = 0xB8; posBuf[p++] = 0x01; posBuf[p++] = 32;
   sendMeshtasticFrame(toNode, 3, posBuf, p, wantResp, reqId);
+  if ((wantResp || cfg.mqttBridgeLora) && cfg.loraChanUplink) {
+    String ownId = getOwnNodeId();
+    String chName = (strlen(cfg.loraChanName) > 0) ? String(cfg.loraChanName) : String("LongFast");
+    String j = "{\"from\":" + String(getOwnNodeNum()) + ",\"sender\":\"" + ownId + "\",\"type\":\"position\",\"payload\":{\"latitude_i\":" + String(latI) + ",\"longitude_i\":" + String(lonI) + ",\"altitude\":" + String(altU) + "}}";
+    mqttPublishJson("2/json/" + chName + "/" + ownId, j);
+  }
 }
+
 void sendMeshtasticTelemetry(bool isEnv, uint32_t toNode, uint32_t reqId) {
   uint8_t sub[SZ_64]; int s = 0;
   if (isEnv) {
@@ -1013,7 +1366,7 @@ void sendNodeLiveQuery(const String &targetId, uint8_t queryType) {
   String hexStr = targetId.startsWith("!") ? targetId.substring(1) : targetId;
   uint32_t toNode = (uint32_t)strtoul(hexStr.c_str(), nullptr, 16);
   if (toNode == 0) return;
-  if (queryType == 1) sendMeshtasticNodeInfo(true, 0xFFFFFFFF);
+  if (queryType == 1) sendMeshtasticNodeInfo(true, toNode);
   else if (queryType == 2) sendMeshtasticPosition(true, toNode);
   else if (queryType == 3) { uint8_t tr[2] = { 0x08, 0x00 }; sendMeshtasticFrame(toNode, 70, tr, 2, true); }
   else if (queryType == 4) { uint8_t e[2] = { 0x1A, 0x00 }; sendMeshtasticFrame(toNode, 67, e, 2, true); }
@@ -1021,49 +1374,7 @@ void sendNodeLiveQuery(const String &targetId, uint8_t queryType) {
   else if (queryType == 6) sendMeshtasticFrame(toNode, 71, nullptr, 0, true);
 }
 
-void triggerNodeScan() {
-  state.loraScanUntil = millis() + 30000UL;
-  sendMeshtasticNodeInfo(true, 0xFFFFFFFF); delay(1200);
-  sendMeshtasticPosition(true, 0xFFFFFFFF); delay(1200);
-  uint8_t eReq[2] = { 0x1A, 0x00 }; sendMeshtasticFrame(0xFFFFFFFF, 67, eReq, 2, true);
-}
-
-void sendLoraTelemetry() {
-  sendMeshtasticNodeInfo(false); delay(100); sendMeshtasticPosition(false);
-  for (int i = 0; i < 4; i++) {
-    if (cfg.extSens[i].model == 0 || !cfg.extSens[i].toLora) continue;
-    if (isnan(state.extTemp[i]) && isnan(state.extHum[i]) && isnan(state.extPress[i])) continue;
-    uint8_t sub[SZ_64]; int s = 0;
-    if (!isnan(state.extTemp[i])) { sub[s++] = 0x0D; memcpy(&sub[s], &state.extTemp[i], 4); s += 4; }
-    if (!isnan(state.extHum[i]))  { sub[s++] = 0x15; memcpy(&sub[s], &state.extHum[i], 4); s += 4; }
-    if (!isnan(state.extPress[i])) { float hpa = state.extPress[i] * 1.33322f; sub[s++] = 0x1D; memcpy(&sub[s], &hpa, 4); s += 4; }
-    uint8_t tb[SZ_128]; int p = 0;
-    uint32_t nowUtc = (uint32_t)((getCurrentGpsEpoch() > 0) ? getCurrentGpsEpoch() : getCurrentNetEpoch());
-    if (nowUtc > 0) { tb[p++] = 0x0D; memcpy(&tb[p], &nowUtc, 4); p += 4; }
-    tb[p++] = 0x1A; pbWriteVarint(tb, p, s); memcpy(&tb[p], sub, s); p += s;
-    delay(120); sendMeshtasticFrame(0xFFFFFFFF, 67, tb, p, false);
-    String al = String(cfg.extSens[i].alias); al.trim();
-    if (al.length() > 0) {
-      String msg = al + ":";
-      if (!isnan(state.extTemp[i])) msg += " " + fmtTemp(state.extTemp[i]);
-      if (!isnan(state.extHum[i]))  msg += " " + String(state.extHum[i], 0) + "%";
-      if (!isnan(state.extPress[i])) msg += " " + fmtPress(state.extPress[i]);
-      delay(120); sendMeshtasticFrame(0xFFFFFFFF, 1, (const uint8_t*)msg.c_str(), msg.length(), false);
-    }
-  }
-}
-
-void sendLoraTextMessage(const String &text, const String &targetId = "broadcast") {
-  if (text.length() == 0) return;
-  uint32_t toNode = 0xFFFFFFFF;
-  if (targetId != "broadcast" && targetId.length() >= 8) {
-    String hexStr = targetId.startsWith("!") ? targetId.substring(1) : targetId;
-    toNode = (uint32_t)strtoul(hexStr.c_str(), nullptr, 16);
-  }
-  sendMeshtasticFrame(toNode, 1, (const uint8_t*)text.c_str(), text.length(), false);
-}
-
-void parseIncomingLoraBytes(const uint8_t* buf, size_t len, int rssi, float snr) {
+void parseIncomingLoraBytes(const uint8_t* buf, size_t len, int rssi, float snr, const String &bandTag = "") {
   String hexStr = ""; size_t dumpLen = (len > 24) ? 24 : len;
   for (size_t k = 0; k < dumpLen; k++) { char hb[SZ_16]; snprintf(hb, sizeof(hb), "%02X ", buf[k]); hexStr += hb; }
   addSysLog("LORA-RX", "len=" + String(len) + " RSSI=" + String(rssi) + " SNR=" + String(snr, 1) + " HEX: " + hexStr);
@@ -1072,6 +1383,11 @@ void parseIncomingLoraBytes(const uint8_t* buf, size_t len, int rssi, float snr)
   uint32_t fromNode = (uint32_t)buf[IDX_4] | ((uint32_t)buf[IDX_5] << 8) | ((uint32_t)buf[IDX_6] << 16) | ((uint32_t)buf[IDX_7] << 24);
   uint32_t pktId    = (uint32_t)buf[IDX_8] | ((uint32_t)buf[IDX_8 + 1] << 8) | ((uint32_t)buf[IDX_8 + 2] << 16) | ((uint32_t)buf[IDX_8 + 3] << 24);
   uint8_t chHash    = buf[IDX_12 + 1];
+  String useVia = (bandTag.length() > 0) ? bandTag : getLora1BandTag();
+  if (fromNode != 0 && fromNode != 0xFFFFFFFF && fromNode != getOwnNodeNum()) {
+    char rawId[SZ_16]; snprintf(rawId, sizeof(rawId), "!%08x", fromNode);
+    upsertLoraNode(String(rawId), String(rawId).substring(5), useVia, NAN, NAN, NAN, rssi, snr, "", true);
+  }
   char dbg[SZ_64]; snprintf(dbg, sizeof(dbg), "!%08x ch:0x%02X %dB RSSI:%d", fromNode, chHash, (int)len, rssi);
   pushLoraLog(state.loraRxLog, String(dbg));
   size_t cLen = len - IDX_16; if (cLen > 240) cLen = 240;
@@ -1093,35 +1409,144 @@ void parseIncomingLoraBytes(const uint8_t* buf, size_t len, int rssi, float snr)
   uint8_t hopLim = buf[IDX_12] & 0x07, hopSt = (buf[IDX_12] >> 5) & 0x07;
   int8_t hops = (hopSt >= hopLim && hopSt > 0) ? (int8_t)(hopSt - hopLim) : 0;
   bool wantAck = ((buf[IDX_12] & 0x08) != 0);
-  decodeMeshtasticData(fromNode, toNode, plain, cLen, "LoRa", rssi, snr, pktId, wantAck);
+  decodeMeshtasticData(fromNode, toNode, plain, cLen, useVia, rssi, snr, pktId, wantAck);
   char fH[SZ_16]; snprintf(fH, sizeof(fH), "!%08x", fromNode);
   for (auto &n : state.loraNodes) if (n.id == String(fH)) { n.hopsAway = hops; break; }
 }
 
+static unsigned long scanBoostPhase2Ms = 0;
+static unsigned long scanBoostEndMs = 0;
+static uint8_t scanBoostStep = 0;
+static unsigned long lastStrongRssiMs = 0;
+
+void triggerNodeScan() {
+  unsigned long now = millis();
+  state.loraScanUntil = now + 55000UL;
+  scanBoostStep = 1;
+  scanBoostPhase2Ms = now + 30000UL;
+  scanBoostEndMs = now + 55000UL;
+  if (loraReady && cfg.loraEnabled) {
+    curRxBoostOn = true;
+    radio->setRxBoostedGainMode(true);
+    radio->startReceive();
+  }
+  addSysLog("SCAN", "Поиск нод: Фаза 1/2 (RX Boost=ВКЛ на 30с)...");
+  sendMeshtasticNodeInfo(true, 0xFFFFFFFF);
+  delay(120);
+  sendMeshtasticPosition(true, 0xFFFFFFFF);
+}
+
+void sendLoraTelemetry() {
+  sendMeshtasticNodeInfo(false);
+  delay(100);
+  sendMeshtasticPosition(false);
+}
+
+void sendLoraTextMessage(const String &text, const String &targetId = "broadcast", uint32_t replyId = 0, bool isEmoji = false) {
+  if (text.length() == 0) return;
+  uint32_t toNode = 0xFFFFFFFF;
+  if (targetId != "broadcast" && targetId.length() >= 8) {
+    String hexStr = targetId.startsWith("!") ? targetId.substring(1) : targetId;
+    toNode = (uint32_t)strtoul(hexStr.c_str(), nullptr, 16);
+  }
+  sendMeshtasticFrame(toNode, 1, (const uint8_t*)text.c_str(), text.length(), false, 0, replyId, isEmoji);
+  if (cfg.mqttEnabled && state.mqttConnected && cfg.mqttBridgeLora && cfg.loraChanUplink) {
+    String clean = text; clean.replace("\"", "'");
+    String ownId = getOwnNodeId();
+    String chName = (strlen(cfg.loraChanName) > 0) ? String(cfg.loraChanName) : String("LongFast");
+    mqttPublishJson("2/json/" + chName + "/" + ownId, "{\"from\":" + String(getOwnNodeNum()) + ",\"sender\":\"" + ownId + "\",\"type\":\"text\",\"payload\":{\"text\":\"" + clean + "\"}}");
+  }
+}
+
 void updateLoraMesh() {
-  if (loraReady && cfg.loraEnabled && loraRxFlag) {
+  unsigned long nowLoop = millis();
+  if (loraReady && cfg.loraEnabled && scanBoostStep > 0) {
+    if (scanBoostStep == 1 && nowLoop >= scanBoostPhase2Ms) {
+      scanBoostStep = 2;
+      curRxBoostOn = false;
+      radio->setRxBoostedGainMode(false);
+      radio->startReceive();
+      addSysLog("SCAN", "Поиск нод: Фаза 2/2 (RX Boost=ВЫКЛ на 25с)...");
+      sendMeshtasticNodeInfo(true, 0xFFFFFFFF);
+    } else if (scanBoostStep == 2 && nowLoop >= scanBoostEndMs) {
+      scanBoostStep = 0;
+      curRxBoostOn = (cfg.loraRxBoost != 0);
+      radio->setRxBoostedGainMode(curRxBoostOn);
+      radio->startReceive();
+      addSysLog("SCAN", "Поиск нод завершён -> возврат RX Boost=" + String(cfg.loraRxBoost == 2 ? "АВТО" : (curRxBoostOn ? "ВКЛ" : "ВЫКЛ")));
+    }
+  } else if (loraReady && cfg.loraEnabled && cfg.loraRxBoost == 2 && !curRxBoostOn && (nowLoop - lastStrongRssiMs >= 10000UL)) {
+    curRxBoostOn = true;
+    radio->setRxBoostedGainMode(true);
+    radio->startReceive();
+  }
+
+  if (loraReady && cfg.loraEnabled && (loraRxFlag || (radio->getIrqFlags() & RADIOLIB_SX126X_IRQ_RX_DONE))) {
     loraRxFlag = false;
     uint16_t curIrq = radio->getIrqFlags();
-    if (curIrq == 0 || (curIrq & RADIOLIB_SX126X_IRQ_HEADER_ERR)) { radio->startReceive(); return; }
     uint8_t rxBuf[SZ_256];
-    size_t len = radio->getPacketLength(true);
-    int rxState = (len > 0 && len <= 255) ? radio->readData(rxBuf, len) : RADIOLIB_ERR_RX_TIMEOUT;
+    int rxState = radio->readData(rxBuf, 0);
+    size_t len = radio->getPacketLength();
+    if (len == 0) len = radio->getPacketLength(true);
     float fErr = radio->getFrequencyError(), snr = radio->getSNR(); int rssi = (int)radio->getRSSI();
     if (rxState == RADIOLIB_ERR_NONE && len > 16 && len <= 255) {
       state.loraRxCount++; state.ledLoraFlashUntil = millis() + 50UL;
-      addSysLog("LORA-OK", "FreqErr=" + String(fErr, 0) + "Hz\n" + getLoraDynLine(curIrq));
-      parseIncomingLoraBytes(rxBuf, len, rssi, snr);
+      if (scanBoostStep == 0 && cfg.loraRxBoost == 2) {
+        if (rssi > -45) {
+          lastStrongRssiMs = nowLoop;
+          if (curRxBoostOn) { curRxBoostOn = false; radio->setRxBoostedGainMode(false); }
+        } else if (!curRxBoostOn) {
+          curRxBoostOn = true; radio->setRxBoostedGainMode(true);
+        }
+      }
+      uint32_t rxPktId = (uint32_t)rxBuf[IDX_8] | ((uint32_t)rxBuf[IDX_8 + 1] << 8) | ((uint32_t)rxBuf[IDX_8 + 2] << 16) | ((uint32_t)rxBuf[IDX_8 + 3] << 24);
+      uint32_t rxFrom  = (uint32_t)rxBuf[IDX_4] | ((uint32_t)rxBuf[IDX_5] << 8) | ((uint32_t)rxBuf[IDX_6] << 16) | ((uint32_t)rxBuf[IDX_7] << 24);
+      uint32_t rxTo    = (uint32_t)rxBuf[IDX_0] | ((uint32_t)rxBuf[IDX_1] << 8) | ((uint32_t)rxBuf[IDX_2] << 16) | ((uint32_t)rxBuf[IDX_3] << 24);
+      if (!isDuplicateMeshPkt(rxPktId)) {
+        addSysLog("LORA-OK", "FreqErr=" + String(fErr, 0) + "Hz\n" + getLoraDynLine(curIrq));
+        parseIncomingLoraBytes(rxBuf, len, rssi, snr, getLora1BandTag());
+        uint8_t hopL = rxBuf[IDX_12] & 0x07;
+        if (hopL > 0 && rxFrom != getOwnNodeNum() && rxTo != getOwnNodeNum()) {
+          rxBuf[IDX_12] = (rxBuf[IDX_12] & 0xF8) | (hopL - 1);
+          rxBuf[IDX_12 + 3] = (uint8_t)(getOwnNodeNum() & 0xFF);
+          if (cfg.loraRebroadcast != 2 && cfg.loraTxEnabled) {
+            delay(random(60, 180));
+            sendLoraRawBytes(rxBuf, len);
+          } else if (cfg.loraDualBridge && lora2Ready && cfg.lora2Enabled && cfg.lora2TxEnabled) {
+            sendLora2RawBytes(rxBuf, len);
+          }
+        }
+      }
     } else if (len > 0) {
       String hx = ""; for (size_t k = 0; k < min(len, (size_t)16); k++) { char hb[SZ_16]; snprintf(hb, sizeof(hb), "%02X ", rxBuf[k]); hx += hb; }
       addSysLog("LORA-CRC", "st=" + String(rxState) + " len=" + String(len) + " RSSI=" + String(rssi) + " SNR=" + String(snr, 1) + " FreqErr=" + String(fErr, 0) + "Hz HEX: " + hx + "\n" + getLoraDynLine(curIrq));
-      if (cfg.loraRxBoost == 2) {
-       if (rssi > -52 && curRxBoostOn) { curRxBoostOn = false; radio->setRxBoostedGainMode(false); }
-        else if (rssi < -88 && !curRxBoostOn) { curRxBoostOn = true; radio->setRxBoostedGainMode(true); }
-      }
     }
     radio->startReceive(); loraRxFlag = false;
   }
 
+  if (lora2Ready && cfg.lora2Enabled && lora2RxFlag && radio2 != nullptr) {
+    lora2RxFlag = false;
+    uint8_t rxBuf2[SZ_256];
+    size_t len2 = radio2->getPacketLength(true);
+    int rxSt2 = (len2 > 16 && len2 <= 255) ? radio2->readData(rxBuf2, len2) : RADIOLIB_ERR_RX_TIMEOUT;
+    if (rxSt2 == RADIOLIB_ERR_NONE) {
+      state.lora2RxCount++; state.ledLoraFlashUntil = millis() + 50UL;
+      int rssi2 = (int)radio2->getRSSI(); float snr2 = radio2->getSNR();
+      addSysLog("LORA2-OK", "len=" + String(len2) + " RSSI=" + String(rssi2) + " SNR=" + String(snr2, 1));
+      parseIncomingLoraBytes(rxBuf2, len2, rssi2, snr2, getLora2BandTag());
+      if (cfg.loraDualBridge && loraReady && cfg.loraEnabled && cfg.loraTxEnabled) {
+        uint8_t hopL2 = rxBuf2[IDX_12] & 0x07;
+        if (hopL2 > 0) { rxBuf2[IDX_12] = (rxBuf2[IDX_12] & 0xF8) | (hopL2 - 1); sendLoraRawBytes(rxBuf2, len2); }
+      }
+    }
+    radio2->startReceive(); lora2RxFlag = false;
+  }
+
+  static bool bootScanDone = false;
+  if (!bootScanDone && millis() > 8000UL && (loraReady || state.mqttConnected)) {
+    bootScanDone = true;
+    triggerNodeScan();
+  }
   handleMqttLoop();
   static unsigned long lastCleanupMs = 0;
   if (millis() - lastCleanupMs >= 300000UL) {
@@ -1179,13 +1604,13 @@ void updateLoraMesh() {
   if (loraReady && cfg.loraEnabled && millis() - lastBgPollMs >= 20000UL) {
     lastBgPollMs = millis(); unsigned long now = millis();
     for (auto &n : state.loraNodes) {
-      if (!n.id.startsWith("!") || n.via == "MQTT") continue;
+      if (!n.id.startsWith("!")) continue;
       uint32_t toN = (uint32_t)strtoul(n.id.substring(1).c_str(), nullptr, 16);
       if (toN == 0) continue;
       bool noName = (n.longName.length() == 0 && (n.shortName.length() == 0 || n.shortName == n.id.substring(n.id.length() - 4)));
-      unsigned long nameInt = noName ? 300000UL : 3600000UL;
+      unsigned long nameInt = noName ? 180000UL : 3600000UL;
       if (!n.isHidden && (now - n.lastNameReqMs >= nameInt)) {
-        n.lastNameReqMs = now; sendMeshtasticNodeInfo(true, 0xFFFFFFFF); break;
+        n.lastNameReqMs = now; sendMeshtasticNodeInfo(true, toN); break;
       }
       if (n.selectedForScreen) {
         unsigned long metInt = (n.role == 6) ? 120000UL : (unsigned long)constrain((int)cfg.loraBeaconSec, 60, 1200) * 1000UL;
@@ -1197,4 +1622,6 @@ void updateLoraMesh() {
     }
   }
 }
+
 #endif
+

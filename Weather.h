@@ -10,8 +10,9 @@
 
 void ensureDefaultWeatherSrc() {
   if (!state.weatherSrc.empty()) return;
-  if (LittleFS.begin(true) && LittleFS.exists("/weather_src.json")) {
-    File f = LittleFS.open("/weather_src.json", FILE_READ);
+  fs::FS* fs = getFlashFs();
+  if (fs && fs->exists("/weather_src.json")) {
+    File f = fs->open("/weather_src.json", FILE_READ);
     if (f) {
       String s = f.readString(); f.close();
       int p = 0;
@@ -48,8 +49,9 @@ void ensureDefaultWeatherSrc() {
 }
 
 void saveWeatherSrcFile() {
-  if (!LittleFS.begin(true)) return;
-  File f = LittleFS.open("/weather_src.json", FILE_WRITE);
+  fs::FS* fs = getFlashFs();
+  if (!fs) return;
+  File f = fs->open("/weather_src.json", FILE_WRITE);
   if (!f) return;
   f.print("[");
   for (size_t i = 0; i < state.weatherSrc.size() && i < 10; i++) {
@@ -102,6 +104,7 @@ void fetchSingleWeatherSlot(WeatherSrcSlot &ws) {
   String hWt = "wttr"; hWt += ".in";
   String hGm = "api.gismeteo"; hGm += ".net";
   String hOw = "api.openweathermap"; hOw += ".org";
+  String hMs = "api.msn"; hMs += ".com";
   if (ws.provider == 6 && keyStr.startsWith("http")) {
     url = keyStr;
     url.replace("{lat}", sLat); url.replace("{lon}", sLon); url.replace("{city}", sCity);
@@ -115,6 +118,8 @@ void fetchSingleWeatherSlot(WeatherSrcSlot &ws) {
     url = pr + hGm + "/v2/weather/current/?latitude=" + sLat + "&longitude=" + sLon;
   } else if (ws.provider == 5 && keyStr.length() > 4) {
     url = pr + hOw + "/data/2.5/weather?lat=" + sLat + "&lon=" + sLon + "&units=metric&appid=" + keyStr;
+  } else if (ws.provider == 7) {
+    url = pr + hMs + "/weather/current?lat=" + sLat + "&lon=" + sLon + "&units=C&apikey=OkWqH0GAIA1x80000000000000000000";
   } else {
     url = pr + hOm + "/v1/forecast?latitude=" + sLat + "&longitude=" + sLon +
           "&current=temperature_2m,relative_humidity_2m,surface_pressure,weather_code,wind_speed_10m,wind_direction_10m&wind_speed_unit=ms";

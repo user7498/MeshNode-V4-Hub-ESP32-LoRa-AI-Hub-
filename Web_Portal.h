@@ -48,7 +48,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   button.ok { background: #059669; }
   .qbtn { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; background: #334155; color: #38bdf8; font-size: 11px; font-weight: 700; cursor: pointer; margin-left: 4px; border: 1px solid #475569; vertical-align: middle; }
   .qbtn:hover { background: #0284c7; color: #fff; }
-  .chat-box { height: 180px; overflow-y: auto; background: #0f172a; border: 1px solid #334155; padding: 8px; border-radius: 5px; font-size: 13px; margin-bottom: 8px; }
+  .chat-box { height: 180px; overflow-y: auto; background: #0f172a; border: 1px solid #334155; padding: 8px 8px 26px 8px; border-radius: 5px; font-size: 13px; margin-bottom: 8px; scroll-padding-bottom: 26px; }
   .msg { margin-bottom: 5px; }
   .msg b { color: #38bdf8; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
@@ -58,7 +58,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 </head>
 <body>
 <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-  <h2 style="margin:0;">Mesh + NTP + AI Station</h2>
+  <h2 style="margin:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">Mesh + NTP + AI Station <span id="chip_badge" style="background:#1e293b;border:1px solid #38bdf8;color:#7dd3fc;font-size:12px;padding:2px 7px;border-radius:5px;font-family:monospace;">[ESP32]</span></h2>
   <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
     <button type="button" id="btn_apply_live" class="ok" style="margin:0;padding:7px 11px;" onclick="saveAll(true)" title="Применить все настройки сразу без перезагрузки платы">⚡ Применить</button>
     <button type="button" class="sec" style="margin:0;padding:7px 11px;" onclick="saveAll(false)" title="Сохранить конфигурацию в память и перезагрузить ESP32">💾 Сохранить и Ребут</button>
@@ -132,7 +132,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <div>Внутр.: <span class="stat-val" id="st_in">--</span></div>
       <div style="font-size:12px;color:#4ade80;margin-top:3px;line-height:1.35;" id="st_ext_sens">Внешн.: --</div>
       <div style="margin-top:4px;">Сеть: <span class="stat-val" id="st_out">--</span> <span id="st_out_ico" style="cursor:help;"></span> <span id="st_out_wnd" style="font-size:13px;color:#38bdf8;margin-left:4px;"></span></div>
-     <div style="font-size:12px;color:#94a3b8;margin-top:4px;">IP: <b id="st_ip">0.0.0.0</b> | MQTT: <b id="st_mq">OFF</b> | <span onclick="document.getElementById('traf_modal').style.display='flex'" style="cursor:pointer;color:#38bdf8;text-decoration:underline;">LoRa RX/TX: <b id="st_lcnt">0/0</b></span></div>
+      <div style="font-size:11.5px;color:#94a3b8;margin-top:4px;line-height:1.45;" id="st_net_row">IP: <b id="st_ip">0.0.0.0</b> | MQTT: <b id="st_mq">OFF</b> | <span onclick="document.getElementById('traf_modal').style.display='flex'" style="cursor:pointer;color:#38bdf8;text-decoration:underline;">LoRa RX/TX: <b id="st_lcnt">0/0</b></span></div>
       <div style="font-size:11px;color:#38bdf8;margin-top:2px;" id="st_ldbg">--</div>
     </div>
     <div class="card">
@@ -148,11 +148,20 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     </div>
   </div>
   <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap:10px; margin-top:10px;">
-    <div class="card">
-      <h4>Чат ( <span id="ind_lora" style="color:#64748b;" title="LoRa">●</span> LoRa / <span id="ind_mq" style="color:#64748b;" title="MQTT">●</span> MQTT / <span id="ind_ai" style="color:#64748b;" title="Кобольд ИИ">●</span> Кобольд / <span id="ind_lan" style="color:#64748b;" title="Локальная сеть">●</span> Лок. )</h4>
+  </div>
+  <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap:10px; margin-top:10px;">
+    <div class="card" style="position:relative;">
+      <h4 id="chat_hdr_bar">Чат ( <span id="ind_lora" style="color:#64748b;">●</span> LoRa / <span id="ind_mq1" style="color:#64748b;">●</span> MQTT / <span id="ind_ai" style="color:#64748b;">●</span> ИИ / <span id="ind_lan" style="color:#64748b;">●</span> Лок. )</h4>
+      <div id="chat_sel_bar" style="display:none;background:#1e293b;border:1px solid #38bdf8;border-radius:5px;padding:4px 8px;margin-bottom:5px;font-size:12px;align-items:center;gap:6px;">
+        <span>Выбрано: <b id="chat_sel_cnt">0</b></span>
+        <button type="button" class="sec" style="margin:0 0 0 auto;padding:2px 7px;font-size:11px;" onclick="copySelectedChat()">📋 Копировать</button>
+        <button type="button" class="warn" style="margin:0;padding:2px 7px;font-size:11px;" onclick="delSelectedChat()">🗑 Удалить</button>
+        <button type="button" class="sec" style="margin:0;padding:2px 7px;font-size:11px;" onclick="exitChatSelectMode()">✕</button>
+      </div>
       <div class="chat-box" id="chat_box"></div>
+      <div id="chat_ctx_menu" style="display:none;position:fixed;background:#1e293b;border:1px solid #38bdf8;border-radius:8px;padding:6px;z-index:1100;box-shadow:0 8px 24px rgba(0,0,0,.65);min-width:195px;font-size:12.5px;"></div>
       <div style="display:flex;gap:6px;">
-        <select id="chat_to" style="width:165px;">
+        <select id="chat_to" style="width:165px;" onchange="if(window.lastState)renderChatBox(window.lastState);">
           <option value="broadcast">Общий канал</option>
         </select>
         <input type="text" id="chat_in" placeholder="Сообщение в эфир или вопрос ИИ...">
@@ -174,62 +183,74 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 <div class="panel" id="p1">
   <div class="grid">
      <div class="card">
-      <h4>Meshtastic: Пользователь и Устройство</h4>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <label class="chk" style="margin:0;"><input type="checkbox" id="loraEnabled"> Радио LoRa</label>
-        <label class="chk" style="margin:0;"><input type="checkbox" id="loraTxEnabled"> Передача TX</label>
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:5px;margin-bottom:6px;gap:4px;flex-wrap:wrap;">
+        <h4 style="margin:0;border:none;padding:0;">Пользователь и Устройство</h4>
+        <div style="display:flex;gap:4px;">
+          <button type="button" id="btn_uband_1" class="tab active" style="padding:3px 9px;font-size:12px;" onclick="switchLoraBandTab(1)">869 МГц</button>
+          <button type="button" id="btn_uband_2" class="tab" style="padding:3px 9px;font-size:12px;" onclick="switchLoraBandTab(2)">433 МГц</button>
+        </div>
       </div>
-      <label>Короткое имя (4 симв.) / Длинное имя</label>
+      <label>Короткое имя (4 симв.) / Длинное имя (Общие)</label>
       <div style="display:flex;gap:4px;">
         <input type="text" maxlength="4" id="nodeShortName" style="width:85px;" placeholder="684c">
         <input type="text" maxlength="30" id="nodeLongName" placeholder="Meshtastic 684c">
       </div>
       <label class="chk"><input type="checkbox" id="loraUnlicensed"> Нелицензированный оператор (HAM)</label>
-      <label>Роль устройства (Device Role)</label>
-      <select id="loraRole">
-        <option value="0">CLIENT (Клиент + ретрансляция)</option>
-        <option value="1">CLIENT_MUTE (Без ретрансляции)</option>
-        <option value="2">ROUTER (Маршрутизатор)</option>
-        <option value="3">ROUTER_LATE (Маршрутизатор досылки)</option>
-        <option value="4">REPEATER (Ретранслятор)</option>
-        <option value="5">TRACKER (Трекер)</option>
-        <option value="6">SENSOR (Метеодатчик)</option>
-        <option value="7">TAK (Тактическая карта ATAK)</option>
-        <option value="8">CLIENT_HIDDEN (Скрытый клиент)</option>
-        <option value="9">LOST_AND_FOUND (Маяк поиска)</option>
-        <option value="10">TAK_TRACKER (Трекер ATAK)</option>
-        <option value="11">ROUTER_CLIENT (Роутер + Клиент)</option>
-      </select>
-      <label>Режим ретрансляции (Rebroadcast Mode)</label>
-      <select id="loraRebroadcast">
-        <option value="0">ALL (Все пакеты сети)</option>
-        <option value="1">ALL_SKIP_DECODING (Без расшифровки)</option>
-        <option value="2">LOCAL_ONLY (Только свой канал)</option>
-        <option value="3">KNOWN_ONLY (Только известные ноды)</option>
-      </select>
-      <label>Имя Канала 0 / Ключ PSK (Base64)</label>
-      <div style="display:flex;gap:4px;">
-        <input type="text" id="loraChanName" placeholder="LongFast">
-        <input type="text" id="loraChanPsk" placeholder="AQ==">
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
-        <label class="chk" style="margin:0;"><input type="checkbox" id="loraChanUplink"> Uplink MQTT</label>
-        <label class="chk" style="margin:0;"><input type="checkbox" id="loraChanDownlink"> Downlink MQTT</label>
-        <label class="chk" style="margin:0;"><input type="checkbox" id="loraOkToMqtt"> OK to MQTT</label>
-      </div>
-      <label>Интервал NodeInfo (с) / Позиции (с) / Датчики в LoRa</label>
-      <div style="display:flex;gap:4px;">
-        <input type="number" min="30" max="86400" id="loraBeaconSec" title="NodeInfo (сек)">
-        <input type="number" min="30" max="86400" id="loraPosSec" title="Position (сек)">
-        <select id="loraTelMin" title="Период автоотправки своих и ретранслируемых датчиков в LoRa">
-          <option value="0">Выкл</option>
-          <option value="15">15 мин</option>
-          <option value="30">30 мин</option>
-          <option value="60">1 час</option>
-          <option value="120">2 часа</option>
-          <option value="240">4 часа</option>
-          <option value="360">6 часов</option>
+      <div id="user_band_1">
+        <label>Роль устройства (Модуль #1)</label>
+        <select id="loraRole">
+          <option value="0">CLIENT (Клиент + ретрансляция)</option><option value="1">CLIENT_MUTE (Без ретрансляции)</option><option value="2">ROUTER (Маршрутизатор)</option><option value="3">ROUTER_LATE (Маршрутизатор досылки)</option><option value="4">REPEATER (Ретранслятор)</option><option value="5">TRACKER (Трекер)</option><option value="6">SENSOR (Метеодатчик)</option><option value="7">TAK (Тактическая карта ATAK)</option><option value="8">CLIENT_HIDDEN (Скрытый клиент)</option><option value="9">LOST_AND_FOUND (Маяк поиска)</option><option value="10">TAK_TRACKER (Трекер ATAK)</option><option value="11">ROUTER_CLIENT (Роутер + Клиент)</option>
         </select>
+        <label>Режим ретрансляции (Модуль #1)</label>
+        <select id="loraRebroadcast">
+          <option value="0">ALL (Все пакеты сети)</option><option value="1">ALL_SKIP_DECODING (Без расшифровки)</option><option value="2">LOCAL_ONLY (Только свой канал)</option><option value="3">KNOWN_ONLY (Только известные ноды)</option>
+        </select>
+        <label>Имя Канала 0 / Ключ PSK (Base64)</label>
+        <div style="display:flex;gap:4px;">
+          <input type="text" id="loraChanName" placeholder="LongFast">
+          <input type="text" id="loraChanPsk" placeholder="AQ==">
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+          <label class="chk" style="margin:0;"><input type="checkbox" id="loraChanUplink"> Uplink MQTT</label>
+          <label class="chk" style="margin:0;"><input type="checkbox" id="loraChanDownlink"> Downlink MQTT</label>
+          <label class="chk" style="margin:0;"><input type="checkbox" id="loraOkToMqtt"> OK to MQTT</label>
+        </div>
+        <label>Интервал NodeInfo (с) / Позиции (с) / Датчики (#1)</label>
+        <div style="display:flex;gap:4px;">
+          <input type="number" min="30" max="86400" id="loraBeaconSec">
+          <input type="number" min="30" max="86400" id="loraPosSec">
+          <select id="loraTelMin">
+            <option value="0">Выкл</option><option value="15">15 мин</option><option value="30">30 мин</option><option value="60">1 час</option><option value="120">2 часа</option><option value="240">4 часа</option><option value="360">6 часов</option>
+          </select>
+        </div>
+      </div>
+      <div id="user_band_2" style="display:none;">
+        <label>Роль устройства (Модуль #2)</label>
+        <select id="lora2Role">
+          <option value="0">CLIENT (Клиент + ретрансляция)</option><option value="1">CLIENT_MUTE (Без ретрансляции)</option><option value="2">ROUTER (Маршрутизатор)</option><option value="3">ROUTER_LATE (Маршрутизатор досылки)</option><option value="4">REPEATER (Ретранслятор)</option><option value="5">TRACKER (Трекер)</option><option value="6">SENSOR (Метеодатчик)</option><option value="7">TAK (Тактическая карта ATAK)</option><option value="8">CLIENT_HIDDEN (Скрытый клиент)</option><option value="9">LOST_AND_FOUND (Маяк поиска)</option><option value="10">TAK_TRACKER (Трекер ATAK)</option><option value="11">ROUTER_CLIENT (Роутер + Клиент)</option>
+        </select>
+        <label>Режим ретрансляции (Модуль #2)</label>
+        <select id="lora2Rebroadcast">
+          <option value="0">ALL (Все пакеты сети)</option><option value="1">ALL_SKIP_DECODING (Без расшифровки)</option><option value="2">LOCAL_ONLY (Только свой канал)</option><option value="3">KNOWN_ONLY (Только известные ноды)</option>
+        </select>
+        <label>Имя Канала #2 / Ключ PSK #2 (Base64)</label>
+        <div style="display:flex;gap:4px;">
+          <input type="text" id="lora2ChanName" placeholder="LongFast">
+          <input type="text" id="lora2ChanPsk" placeholder="AQ==">
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+          <label class="chk" style="margin:0;"><input type="checkbox" id="lora2ChanUplink"> Uplink MQTT</label>
+          <label class="chk" style="margin:0;"><input type="checkbox" id="lora2ChanDownlink"> Downlink MQTT</label>
+          <label class="chk" style="margin:0;"><input type="checkbox" id="lora2OkToMqtt"> OK to MQTT</label>
+        </div>
+        <label>Интервал NodeInfo (с) / Позиции (с) / Датчики (#2)</label>
+        <div style="display:flex;gap:4px;">
+          <input type="number" min="30" max="86400" id="lora2BeaconSec">
+          <input type="number" min="30" max="86400" id="lora2PosSec">
+          <select id="lora2TelMin">
+            <option value="0">Выкл</option><option value="15">15 мин</option><option value="30">30 мин</option><option value="60">1 час</option><option value="120">2 часа</option><option value="240">4 часа</option><option value="360">6 часов</option>
+          </select>
+        </div>
       </div>
       <div style="border-top:1px solid #334155;margin-top:8px;padding-top:6px;">
         <b style="font-size:12px;color:#38bdf8;">Безопасность и ключи (PKI Curve25519)</b>
@@ -251,73 +272,180 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       </div>
     </div>
     <div class="card">
-      <h4>Радиомодуль LoRa <span class="qbtn" onclick="showHelp('lora')">?</span></h4>
-      <label title="Базовая частота региона (RU: 869.075 МГц) и точная подстройка сдвига кварца в кГц">Частота (МГц) / Сдвиг кварца (кГц)</label>
-      <div style="display:flex;gap:4px;">
-        <input type="number" step="0.001" id="loraFreq" placeholder="869.075" title="Частота канала в МГц (для РФ LongFast: 869.075)">
-        <input type="number" step="0.5" id="loraFreqOffset" style="width:95px;" placeholder="0.0" title="Калибровка кварца в кГц (если FreqErr стабильно уходит в + или -)">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:5px;margin-bottom:6px;gap:4px;flex-wrap:wrap;">
+        <h4 style="margin:0;border:none;padding:0;">Радиомодуль LoRa <span class="qbtn" onclick="showHelp('lora')">?</span></h4>
+        <div style="display:flex;gap:4px;">
+          <button type="button" id="btn_lband_1" class="tab active" style="padding:3px 9px;font-size:12px;" onclick="switchLoraBandTab(1)">869 МГц</button>
+          <button type="button" id="btn_lband_2" class="tab" style="padding:3px 9px;font-size:12px;" onclick="switchLoraBandTab(2)">433 МГц</button>
+        </div>
       </div>
-      <label title="0 = прямая частота выше; 1..104 = расчёт по номеру слота Meshtastic; Hop Limit = макс. число прыжков пакета">Слот канала (0 = прямая) / Hop Limit</label>
-      <div style="display:flex;gap:4px;">
-        <input type="number" min="0" max="104" id="loraChanNum" title="Номер частотного слота (0 = использовать точную частоту без сдвига)">
-        <input type="number" min="1" max="7" id="loraHopLimit" title="Максимальное число ретрансляций пакета (3 = стандарт, 7 = максимум)">
+      <div id="lora_band_1">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;">
+          <label class="chk" style="margin:0;"><input type="checkbox" id="loraTxEnabled"> Передача TX #1</label>
+          <input type="checkbox" id="loraEnabled" style="display:none;">
+        </div>
+        <label>Чип модуля #1 / Частота (МГц) / Сдвиг (кГц)</label>
+        <div style="display:grid;grid-template-columns:1.25fr 1fr 75px;gap:4px;">
+          <select id="lora1ChipType" onchange="document.getElementById('loraEnabled').checked=(this.value!='0');"><option value="0">0 - Нет (Выкл)</option><option value="1">SX1262</option><option value="2">E22-400M</option><option value="3">SX1278</option></select>
+          <input type="number" step="0.001" id="loraFreq" placeholder="869.075" oninput="updBandBtnLabels()">
+          <input type="number" step="0.5" id="loraFreqOffset" placeholder="0.0">
+        </div>
+        <label>Слот канала (0 = прямая) / Hop Limit</label>
+        <div style="display:flex;gap:4px;">
+          <input type="number" min="0" max="104" id="loraChanNum">
+          <input type="number" min="1" max="7" id="loraHopLimit">
+        </div>
+        <label>Пресет модема (Modem Preset)</label>
+        <select id="loraModemPreset">
+          <option value="0">LongFast (SF11 / BW250 / CR 4/5)</option>
+          <option value="1">LongSlow (SF12 / BW125 / CR 4/8)</option>
+          <option value="2">LongModerate (SF11 / BW125 / CR 4/8)</option>
+          <option value="3">MediumFast (SF9 / BW250 / CR 4/5)</option>
+          <option value="4">ShortFast (SF7 / BW250 / CR 4/5)</option>
+          <option value="5">MediumSlow (SF10 / BW125 / CR 4/5)</option>
+          <option value="6">ShortSlow (SF8 / BW250 / CR 4/5)</option>
+          <option value="7">ShortTurbo (SF7 / BW500 / CR 4/5)</option>
+        </select>
+        <label class="chk"><input type="checkbox" id="loraCustomModem"> Ручные BW / SF / CR</label>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;">
+          <select id="loraBw"><option value="125">BW 125</option><option value="250">BW 250</option><option value="500">BW 500</option></select>
+          <select id="loraSf"><option value="7">SF 7</option><option value="8">SF 8</option><option value="9">SF 9</option><option value="10">SF 10</option><option value="11">SF 11</option><option value="12">SF 12</option></select>
+          <select id="loraCr"><option value="5">CR 4/5</option><option value="6">CR 4/6</option><option value="7">CR 4/7</option><option value="8">CR 4/8</option></select>
+        </div>
+        <label title="Мощность передатчика (1..22 дБм), напряжение опорного кварца TCXO и стабилизатор ядра SX1262">TX (дБм) / TCXO (В) / Ядро</label>
+        <div style="display:grid;grid-template-columns:54px 1.25fr 1fr;gap:4px;">
+          <input type="number" min="1" max="22" id="loraTxPower" title="Мощность передачи SX1262 в дБм (1..22; для стола 1-2, для улицы 20)">
+          <select id="loraTcxo" title="Питание термокомпенсированного кварца (Heltec V3/V4 = 1.8V)"><option value="1">1.8V</option><option value="2">2.4V</option><option value="3">3.0V</option><option value="4">3.3V</option><option value="0">ОТКЛ</option></select>
+          <select id="loraUseLdo" title="LDO — чище приём и меньше шумов (рекомендуется для V4); DC-DC — экономия батареи"><option value="0">DC-DC</option><option value="1">LDO</option></select>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:6px;">
+          <select id="loraRxBoost" title="Внутренний предусилитель SX1262 (+3 дБ). ОТКЛ — без перегруза; ВКЛ — для улицы; Авто — по RSSI"><option value="0">RX Boost: ОТКЛ</option><option value="1">RX Boost: ВКЛ</option><option value="2">RX Boost: Авто</option></select>
+          <select id="loraLdro" title="Оптимизация длинных символов: для LongFast (SF11/BW250) держать ОТКЛ; ВКЛ — только для SF12/BW125"><option value="1">LDRO: ОТКЛ</option><option value="2">LDRO: ВКЛ</option><option value="0">LDRO: Авто</option></select>
+        </div>
+        <label>Пины SPI SX1262 (CS, DIO1, RST, BUSY, SCK, MISO, MOSI)</label>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;">
+          <input type="number" id="loraCsPin"><input type="number" id="loraDio1Pin">
+          <input type="number" id="loraRstPin"><input type="number" id="loraBusyPin">
+          <input type="number" id="loraSckPin"><input type="number" id="loraMisoPin">
+          <input type="number" id="loraMosiPin">
+        </div>
+        <label>Пины усилителя FEM (PWR, CSD, RX_EN, TX_EN) / VEXT</label>
+        <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px;">
+          <input type="number" id="loraFemPwrPin"><input type="number" id="loraFemCsdPin">
+          <input type="number" id="loraFemRxPin"><input type="number" id="loraFemTxPin">
+          <input type="number" id="loraVextPin">
+        </div>
       </div>
-      <label title="Профиль скорости и дальности эфира. Должен совпадать со всеми нодами сети">Пресет модема (Modem Preset)</label>
-      <select id="loraModemPreset" title="LongFast — стандартный пресет Meshtastic (SF11, BW 250 кГц, CR 4/5)">
-        <option value="0">LongFast (SF11 / BW250 / CR 4/5)</option>
-        <option value="1">LongSlow (SF12 / BW125 / CR 4/8)</option>
-        <option value="2">LongModerate (SF11 / BW125 / CR 4/8)</option>
-        <option value="3">MediumFast (SF9 / BW250 / CR 4/5)</option>
-        <option value="4">ShortFast (SF7 / BW250 / CR 4/5)</option>
-        <option value="5">MediumSlow (SF10 / BW125 / CR 4/5)</option>
-        <option value="6">ShortSlow (SF8 / BW250 / CR 4/5)</option>
-        <option value="7">ShortTurbo (SF7 / BW500 / CR 4/5)</option>
-      </select>
-      <label class="chk" title="Включить ручной выбор полосы (BW), фактора расширения (SF) и кодирования (CR)"><input type="checkbox" id="loraCustomModem"> Ручные BW / SF / CR</label>
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;">
-        <select id="loraBw" title="Полоса пропускания канала (кГц)"><option value="125">BW 125</option><option value="250">BW 250</option><option value="500">BW 500</option></select>
-        <select id="loraSf" title="Spreading Factor: выше значение = больше дальность, ниже скорость"><option value="7">SF 7</option><option value="8">SF 8</option><option value="9">SF 9</option><option value="10">SF 10</option><option value="11">SF 11</option><option value="12">SF 12</option></select>
-        <select id="loraCr" title="Coding Rate: избыточность коррекции ошибок"><option value="5">CR 4/5</option><option value="6">CR 4/6</option><option value="7">CR 4/7</option><option value="8">CR 4/8</option></select>
-      </div>
-      <label title="Мощность передатчика (1..22 дБм), напряжение опорного кварца TCXO и стабилизатор ядра SX1262">TX (дБм) / TCXO (В) / Ядро</label>
-      <div style="display:grid;grid-template-columns:54px 1.25fr 1fr;gap:4px;">
-        <input type="number" min="1" max="22" id="loraTxPower" title="Мощность передачи SX1262 в дБм (1..22; для стола 1-2, для улицы 20)">
-        <select id="loraTcxo" title="Питание термокомпенсированного кварца (Heltec V3/V4 = 1.8V)"><option value="1">1.8V</option><option value="2">2.4V</option><option value="3">3.0V</option><option value="4">3.3V</option><option value="0">ОТКЛ</option></select>
-        <select id="loraUseLdo" title="LDO — чище приём и меньше шумов (рекомендуется для V4); DC-DC — экономия батареи"><option value="0">DC-DC</option><option value="1">LDO</option></select>
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:6px;">
-        <select id="loraRxBoost" title="Внутренний предусилитель SX1262 (+3 дБ). ОТКЛ — без перегруза; ВКЛ — для улицы; Авто — по RSSI"><option value="0">RX Boost: ОТКЛ</option><option value="1">RX Boost: ВКЛ</option><option value="2">RX Boost: Авто</option></select>
-        <select id="loraLdro" title="Оптимизация длинных символов: для LongFast (SF11/BW250) держать ОТКЛ; ВКЛ — только для SF12/BW125"><option value="1">LDRO: ОТКЛ</option><option value="2">LDRO: ВКЛ</option><option value="0">LDRO: Авто</option></select>
-      </div>
-      <label title="Назначение ног шины SPI радиочипа SX1262 (0 = не используется)">Пины SPI SX1262 (CS, DIO1, RST, BUSY, SCK, MISO, MOSI)</label>
-      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;">
-        <input type="number" id="loraCsPin" title="CS (Chip Select) — Heltec V3/V4: 8"><input type="number" id="loraDio1Pin" title="DIO1 (Прерывание IRQ) — Heltec V3/V4: 14">
-        <input type="number" id="loraRstPin" title="RST (Сброс чипа) — Heltec V3/V4: 12"><input type="number" id="loraBusyPin" title="BUSY (Готовность чипа) — Heltec V3/V4: 13">
-        <input type="number" id="loraSckPin" title="SCK (Тактирование SPI) — Heltec V3/V4: 9"><input type="number" id="loraMisoPin" title="MISO (Данные от чипа) — Heltec V3/V4: 11">
-        <input type="number" id="loraMosiPin" title="MOSI (Данные в чип) — Heltec V3/V4: 10">
-      </div>
-      <label title="Управление внешним усилителем (FEM) и питанием периферии VEXT (0 = нет на плате)">Пины усилителя FEM (PWR, CSD, RX_EN, TX_EN) / VEXT</label>
-      <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px;">
-        <input type="number" id="loraFemPwrPin" title="FEM PWR (Питание усилителя) — Heltec V4: 7, V3/DIY: 0"><input type="number" id="loraFemCsdPin" title="FEM CSD (Включение чипа усилителя) — Heltec V4: 2, V3/DIY: 0">
-        <input type="number" id="loraFemRxPin" title="FEM RX_EN (Внешний МШУ приёма +21дБ) — Heltec V4.3: 5, V3/DIY: 0"><input type="number" id="loraFemTxPin" title="FEM TX_EN (Ключ передачи, только для 2-пиновых FEM, на V4.3 = 0)">
-        <input type="number" id="loraVextPin" title="VEXT (Питание радио/экрана, активный LOW) — Heltec V4: 36, V3: 21">
+      <div id="lora_band_2" style="display:none;">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;">
+          <input type="checkbox" id="lora2Enabled" style="display:none;">
+          <label class="chk" style="margin:0;"><input type="checkbox" id="lora2TxEnabled"> Передача TX #2</label>
+          <label class="chk" style="margin:0;" title="Ретранслировать пакеты между 869 МГц и 433 МГц"><input type="checkbox" id="loraDualBridge"> Мост 869 ↔ 433</label>
+        </div>
+        <label>Чип модуля #2 / Частота (МГц) / Сдвиг (кГц)</label>
+        <div style="display:grid;grid-template-columns:1.25fr 1fr 75px;gap:4px;">
+          <select id="lora2ChipType" onchange="document.getElementById('lora2Enabled').checked=(this.value!='0');"><option value="0">0 - Нет (Выкл)</option><option value="1">SX1262</option><option value="2">E22-400M</option><option value="3">SX1278</option></select>
+          <input type="number" step="0.001" id="lora2Freq" placeholder="433.075" oninput="updBandBtnLabels()">
+          <input type="number" step="0.5" id="lora2FreqOffset" placeholder="0.0">
+        </div>
+        <label>Слот канала #2 / Пресет модема</label>
+        <div style="display:grid;grid-template-columns:68px 1fr;gap:4px;">
+          <input type="number" min="0" max="104" id="lora2ChanNum">
+          <select id="lora2ModemPreset">
+            <option value="0">LongFast (SF11 / BW250)</option>
+            <option value="1">LongSlow (SF12 / BW125)</option>
+            <option value="2">LongModerate (SF11 / BW125)</option>
+            <option value="3">MediumFast (SF9 / BW250)</option>
+            <option value="4">ShortFast (SF7 / BW250)</option>
+            <option value="5">MediumSlow (SF10 / BW125)</option>
+            <option value="6">ShortSlow (SF8 / BW250)</option>
+            <option value="7">ShortTurbo (SF7 / BW500)</option>
+          </select>
+        </div>
+        <label class="chk"><input type="checkbox" id="lora2CustomModem"> Ручные BW / SF / CR (#2)</label>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;">
+          <select id="lora2Bw"><option value="125">BW 125</option><option value="250">BW 250</option><option value="500">BW 500</option></select>
+          <select id="lora2Sf"><option value="7">SF 7</option><option value="8">SF 8</option><option value="9">SF 9</option><option value="10">SF 10</option><option value="11">SF 11</option><option value="12">SF 12</option></select>
+          <select id="lora2Cr"><option value="5">CR 4/5</option><option value="6">CR 4/6</option><option value="7">CR 4/7</option><option value="8">CR 4/8</option></select>
+        </div>
+        <label>TX (дБм) / TCXO / Ядро / RX Boost</label>
+        <div style="display:grid;grid-template-columns:54px 1fr 1fr 1fr;gap:4px;">
+          <input type="number" min="1" max="22" id="lora2TxPower">
+          <select id="lora2Tcxo"><option value="1">1.8V</option><option value="2">2.4V</option><option value="3">3.0V</option><option value="4">3.3V</option><option value="0">ОТКЛ</option></select>
+          <select id="lora2UseLdo"><option value="0">DC-DC</option><option value="1">LDO</option></select>
+          <select id="lora2RxBoost"><option value="0">RX:ОТКЛ</option><option value="1">RX:ВКЛ</option><option value="2">RX:Авто</option></select>
+        </div>
+        <label>Пины SPI #2 (CS, DIO1, RST, BUSY, SCK=0 общая, MISO, MOSI)</label>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;">
+          <input type="number" id="lora2CsPin" placeholder="CS2"><input type="number" id="lora2Dio1Pin" placeholder="DIO1">
+          <input type="number" id="lora2RstPin" placeholder="RST2"><input type="number" id="lora2BusyPin" placeholder="BUSY2">
+          <input type="number" id="lora2SckPin" placeholder="SCK(0)"><input type="number" id="lora2MisoPin" placeholder="MISO">
+          <input type="number" id="lora2MosiPin" placeholder="MOSI">
+        </div>
+        <label>Пины FEM #2 (PWR, CSD, RX_EN, TX_EN)</label>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;">
+          <input type="number" id="lora2FemPwrPin" placeholder="PWR"><input type="number" id="lora2FemCsdPin" placeholder="CSD">
+          <input type="number" id="lora2FemRxPin" placeholder="RX_EN"><input type="number" id="lora2FemTxPin" placeholder="TX_EN">
+        </div>
       </div>
     </div>
     <div class="card">
       <h4>Транспорт MQTT (Одновременно с LoRa)</h4>
-      <label class="chk" title="Подключение к брокеру MQTT для приёма и передачи пакетов сети через интернет"><input type="checkbox" id="mqttEnabled"> Включить MQTT клиент</label>
-      <label class="chk" title="Двусторонний шлюз: пересылать принятые по радио LoRa пакеты в MQTT и наоборот"><input type="checkbox" id="mqttBridgeLora"> Мост LoRa ↔ MQTT (обмен пакетами)</label>
-      <label title="Адрес брокера: mqtt.onemesh.ru (РФ/СНГ: https://onemesh.ru) или mqtt.meshtastic.org (https://meshtastic.org)">Сервер MQTT</label>
-      <input type="text" id="mqttServer" placeholder="mqtt.onemesh.ru" title="ONEmesh: mqtt.onemesh.ru (https://onemesh.ru) | Официальный: mqtt.meshtastic.org (https://meshtastic.org)">
-      <label title="Порт TCP брокера без шифрования (стандарт: 1883)">Порт</label>
-      <input type="number" id="mqttPort" placeholder="1883" title="Стандартный порт MQTT: 1883">
-      <label title="Учётные данные ONEmesh / Meshtastic: 1) meshdev / large4cats  2) onemesh / onemesh  3) свой логин/пароль (см. https://onemesh.ru)">Пользователь / Пароль</label>
-      <div style="display:flex;gap:4px;">
-        <input type="text" id="mqttUser" placeholder="meshdev" title="Логины ONEmesh/Meshtastic: 1) meshdev  2) onemesh  3) локальный логин">
-        <input type="text" id="mqttPass" placeholder="large4cats" title="Пароли ONEmesh/Meshtastic: 1) large4cats  2) onemesh  3) свой пароль">
+      <div style="font-size:12px;font-weight:700;color:#7dd3fc;">Брокер MQTT #1 (Основной / ONEmesh)</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <label class="chk" style="margin:0;"><input type="checkbox" id="mqttEnabled"> Активен (MQTT #1)</label>
+        <label class="chk" style="margin:0;"><input type="checkbox" id="mqttBridgeLora"> Мост LoRa ↔ MQTT #1</label>
       </div>
-      <label title="Корневой топик региона (например msh/RU/MSK/#). Коды регионов РФ и СНГ: https://onemesh.ru">Топик подписки</label>
-      <input type="text" id="mqttTopic" placeholder="msh/RU/###/#" title="Пример: msh/RU/MSK/# или msh/RU/# (список кодов регионов на https://onemesh.ru)">
+      <div style="display:grid;grid-template-columns:1.5fr 65px;gap:4px;margin-top:4px;">
+        <input type="text" id="mqttServer" placeholder="mqtt.onemesh.ru">
+        <input type="number" id="mqttPort" placeholder="1883">
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:4px;margin-top:4px;">
+        <input type="text" id="mqttUser" placeholder="meshdev">
+        <input type="text" id="mqttPass" placeholder="large4cats">
+        <input type="text" id="mqttTopic" placeholder="msh/RU/###/#">
+      </div>
+      <div style="border-top:1px dashed #475569;margin:9px 0;padding-top:7px;">
+        <div style="font-size:12px;font-weight:700;color:#7dd3fc;">Брокер MQTT #2 (Резервный / Meshtastic.org)</div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:2px;">
+          <label class="chk" style="margin:0;"><input type="checkbox" id="mqtt2Enabled"> Активен (MQTT #2)</label>
+          <label class="chk" style="margin:0;"><input type="checkbox" id="mqtt2BridgeLora"> Мост LoRa ↔ MQTT #2</label>
+        </div>
+        <div style="display:grid;grid-template-columns:1.5fr 65px;gap:4px;margin-top:4px;">
+          <input type="text" id="mqtt2Server" placeholder="mqtt.meshtastic.org">
+          <input type="number" id="mqtt2Port" placeholder="1883">
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:4px;margin-top:4px;">
+          <input type="text" id="mqtt2User" placeholder="meshdev">
+          <input type="text" id="mqtt2Pass" placeholder="large4cats">
+          <input type="text" id="mqtt2Topic" placeholder="msh/RU/#">
+        </div>
+      </div>
+      <div style="border-top:1px dashed #475569;margin:9px 0;padding-top:7px;">
+        <div style="font-size:12px;font-weight:700;color:#7dd3fc;">Брокер MQTT #3 / Локальный ESP32-хаб (Островной)</div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:3px;">
+          <select id="mqtt3Mode" style="flex:1;margin:0;">
+            <option value="0">0 - Выкл</option>
+            <option value="1">1 - Активен (Клиент ESP-хаба)</option>
+            <option value="2">2 - Активен (Встроенный брокер TCP:1883)</option>
+          </select>
+          <label class="chk" style="margin:0;"><input type="checkbox" id="mqtt3BridgeLora"> Мост #3</label>
+          <label class="chk" style="margin:0;"><input type="checkbox" id="mqtt3FailoverPrimary"> Failover</label>
+        </div>
+        <div style="display:grid;grid-template-columns:1.5fr 65px 1.1fr;gap:4px;margin-top:4px;">
+          <input type="text" id="mqtt3Server" placeholder="IP внешнего ESP-хаба">
+          <input type="number" id="mqtt3Port" placeholder="1883">
+          <input type="text" id="mqtt3Topic" placeholder="msh/RU/#">
+        </div>
+      </div>
+      <div style="border-top:1px dashed #475569;margin:9px 0 0 0;padding-top:7px;">
+        <div style="font-size:12px;font-weight:700;color:#38bdf8;">DTN-архив (Store-and-Forward)</div>
+        <div style="display:flex;gap:6px;align-items:center;margin-top:4px;">
+          <label style="margin:0;flex:1;">Хранить спул (дней, 0=бессрочно, до 1095):</label>
+          <input type="number" min="0" max="1095" id="dtnKeepDays" style="width:78px;margin:0;">
+        </div>
+        <label class="chk"><input type="checkbox" id="dtnAutoSyncMeet"> Автосинхронизация спула при встрече узлов</label>
+      </div>
     </div>
   </div>
 </div>
@@ -377,11 +505,13 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <label>Источник координат</label>
       <select id="coordSource"><option value="0">Авто от спутников GPS</option><option value="1">Из браузера телефона</option><option value="2">Фиксированные вручную</option></select>
       <div style="display:flex;gap:4px;margin-top:4px;">
-        <input type="number" step="0.00000001" id="fixedLat" placeholder="Широта">
-        <input type="number" step="0.00000001" id="fixedLon" placeholder="Долгота">
+        <input type="number" step="0.00000001" id="fixedLat" placeholder="Широта" onchange="document.getElementById('gpsPrecisionBits').value='32'">
+        <input type="number" step="0.00000001" id="fixedLon" placeholder="Долгота" onchange="document.getElementById('gpsPrecisionBits').value='32'">
         <input type="number" step="1" id="fixedAlt" placeholder="Высота, м" style="width:95px;">
-     </div>
+      </div>
       <button class="sec" type="button" onclick="getPhoneGeo()">Взять координаты из телефона</button>
+      <label>Точность передачи GPS (Размытие координат)</label>
+      <select id="gpsPrecisionBits"><option value="32">32 — Точно (до 1 м, без сдвига)</option><option value="16">16 — ~180 м</option><option value="14">14 — ~700 м</option><option value="13">13 — ~1.4 км (сетка Meshtastic)</option><option value="11">11 — ~5.8 км</option><option value="0">0 — Не передавать GPS</option></select>
       <div style="border-top:1px solid #334155;margin-top:8px;padding-top:6px;">
         <label>Компас (Магнитометр I2C) / Поворот платы (°)</label>
         <div style="display:flex;gap:4px;">
@@ -441,7 +571,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <select id="extDispBus"><option value="0">0 - Отключен</option><option value="1">1 - I2C (OLED)</option><option value="2">2 - SPI (TFT / OLED)</option><option value="3">3 - UART-Bridge</option></select>
       <label>Чип дисплея / Цветность экрана</label>
       <div style="display:grid;grid-template-columns:1fr 1.2fr;gap:4px;">
-        <select id="extDispChip"><option value="0">SSD1306</option><option value="1">SH1106 1.3"</option><option value="2">ST7789 TFT</option><option value="3">ST7735 TFT</option><option value="4">Другой</option></select>
+        <select id="extDispChip"><option value="0">SSD1306</option><option value="1">SH1106 1.3"</option><option value="2">ST7789 TFT</option><option value="3">ST7735 TFT</option><option value="4">GC9A01 (Круглый 240×240)</option></select>
         <select id="extDispColors" title="Глубина цвета подключённого дисплея"><option value="0">1-бит (Монохром Ч/Б)</option><option value="1">4-бит (16 градаций)</option><option value="2">8-бит (256 цветов)</option><option value="3">16-бит (65K RGB565)</option></select>
       </div>
       <label>Матрица (Ш x В) / Зум (%) / Яркость</label>
@@ -511,12 +641,23 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <label class="chk"><input type="checkbox" id="calScreenEnabled"> Слайд Календаря (месяц + праздники)</label>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:6px;">
         <label class="chk" style="margin:0;"><input type="checkbox" id="launcherScreenEnabled"> Слайд-лаунчер 3×3</label>
-        <input type="number" id="launcherBtnPin" style="width:92px;margin:0;padding:3px 5px;" placeholder="Пин (0=выкл)" title="Кнопка Лаунчера (пин GPIO, 0 = выкл)">
+        <input type="number" id="launcherBtnPin" style="width:92px;margin:0;padding:3px 5px;" placeholder="Пин (0=выкл)" title="Кнопка Лаунчера (пин GPIO, 0 = выкл)" oninput="if(document.getElementById('launcherBtnPin_r'))document.getElementById('launcherBtnPin_r').value=this.value;">
       </div>
     </div>
   </div>
 </div>
 <div class="panel" id="p4">
+  <div class="card" style="margin-bottom:10px;">
+    <h4>Кнопки управления (как у ТВ / Монитора: GPIO 1..48 или MCP23017 200..215)</h4>
+    <label class="chk" style="margin:0 0 6px 0;"><input type="checkbox" id="btn5Mode"> Включить 5-кнопочный режим (PRG=Назад, Menu=Меню, Up/Down=Курсор/Звук, Launch=ОК)</label>
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px;">
+      <div><small style="color:#94a3b8;">Дубль PRG</small><input type="number" id="prgExtPin" placeholder="0 / 204" title="Программный дублёр PRG (без проводов к GPIO 0)"></div>
+      <div><small style="color:#94a3b8;">Launch (ОК)</small><input type="number" id="launcherBtnPin_r" placeholder="33 / 200" title="Пин кнопки Лаунчера / ОК (синхр. с вкладкой Экраны)" oninput="document.getElementById('launcherBtnPin').value=this.value;"></div>
+      <div><small style="color:#94a3b8;">Menu</small><input type="number" id="menuBtnPin" placeholder="0 / 201" title="Пин кнопки Меню"></div>
+      <div><small style="color:#94a3b8;">Up (+)</small><input type="number" id="upBtnPin" placeholder="0 / 202" title="Пин кнопки Вверх / Громкость +"></div>
+      <div><small style="color:#94a3b8;">Down (-)</small><input type="number" id="downBtnPin" placeholder="0 / 203" title="Пин кнопки Вниз / Громкость -"></div>
+    </div>
+  </div>
   <div class="card">
     <h4>Шины расширителей (Линия 1 / 2 / 3) и Приводы <span class="qbtn" onclick="showHelp('bus')">?</span></h4>
     <div id="bus_lines_box"></div>
@@ -540,14 +681,25 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   </div>
 </div>
 <div class="panel" id="p5">
+  <style>
+    .win-drives { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+    @media (max-width: 680px) { .win-drives { grid-template-columns: 1fr; } }
+    .win-drv { background: #1e293b; border: 1px solid #334155; border-radius: 6px; padding: 7px 9px; }
+    .win-drv-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #f8fafc; margin-bottom: 5px; }
+    .win-bar-track { height: 14px; background: #e7d8c1; border: 1px solid #475569; border-radius: 3px; overflow: hidden; position: relative; }
+    .win-bar-fill { height: 100%; background: #0284c7; transition: width 0.25s, background 0.25s; }
+    .win-bar-pct { position: absolute; right: 5px; top: 0; line-height: 14px; font-size: 10.5px; font-weight: 700; color: #0f172a; }
+  </style>
   <div class="card">
     <h4>Проводник и Память (SRAM / PSRAM / LittleFS / microSD)</h4>
-    <div id="fs_stats" style="font-size:12px;color:#38bdf8;margin-bottom:8px;">Загрузка...</div>
+    <div id="fs_stats" style="font-size:11.5px;color:#94a3b8;margin-bottom:6px;">Загрузка...</div>
+    <div id="fs_bars" class="win-drives"></div>
     <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px;background:#1e293b;padding:6px;border-radius:6px;">
       <select id="fs_drv" style="width:125px;margin:0;" onchange="fsCd('/')"><option value="lfs">LittleFS</option><option value="sd">microSD</option></select>
       <button type="button" class="sec" style="margin:0;padding:5px 9px;" onclick="fsUp()">⬆ Вверх</button>
       <b id="fs_path_lbl" style="color:#f8fafc;font-family:monospace;padding:0 6px;">/</b>
-      <button type="button" class="sec" style="margin:0 0 0 auto;padding:5px 9px;" onclick="fsMkdir()">+ Папка</button>
+      <button type="button" class="warn" style="margin:0 0 0 auto;padding:5px 9px;" onclick="viewFs('/error.log')">📋 error.log</button>
+      <button type="button" class="sec" style="margin:0;padding:5px 9px;" onclick="fsMkdir()">+ Папка</button>
       <button type="button" class="ok" style="margin:0;padding:5px 9px;" onclick="loadFsList()">↻</button>
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;align-items:center;">
@@ -561,12 +713,13 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <button type="button" class="warn fs-act" disabled style="margin:0;padding:5px 9px;" onclick="fsDelSel()">Удалить</button>
     </div>
     <table>
-      <thead><tr><th style="width:24px;"><input type="checkbox" onchange="fsToggleAll(this.checked)"></th><th>Имя</th><th>Тип</th><th>Размер</th><th>Действия</th></tr></thead>
+      <thead><tr><th style="width:24px;"><input type="checkbox" onchange="fsToggleAll(this.checked)"></th><th>Имя</th><th>Тип</th><th style="width:76px;">Атрибуты</th><th>Размер</th><th>Действия</th></tr></thead>
       <tbody id="fs_tbl"></tbody>
     </table>
     <pre id="fs_view" style="display:none;max-height:190px;overflow:auto;background:#0f172a;border:1px solid #334155;padding:8px;border-radius:5px;font-size:11px;margin-top:8px;"></pre>
   </div>
 </div>
+
 <div class="panel" id="p6">
   <div class="grid">
     <div class="card">
@@ -596,9 +749,16 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         <input type="number" id="extBatAdcPin" placeholder="ADC пин" title="Пин АЦП внешнего аккумулятора (например 2 или 3)">
         <input type="number" step="0.01" id="extBatDivMult" placeholder="5.70" title="Коэф. делителя (для 12В АКБ и делителя 47кОм/10кОм = 5.70)">
       </div>
-      <label>Звук I2S MAX98357A (BCLK / LRC / DIN / Громк.%)</label>
+      <label>Звук I2S MAX98357A (BCLK / LRC / DIN / Общ. громк.%)</label>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;">
         <input type="number" id="i2sBclkPin" placeholder="38"><input type="number" id="i2sLrcPin" placeholder="39"><input type="number" id="i2sDinPin" placeholder="40"><input type="number" id="audioVolPct" placeholder="75%">
+      </div>
+      <label>Каналы громкости (%): Будильник / Система / Джарвис / Музыка (USB/SD)</label>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;">
+        <input type="number" min="0" max="100" id="volAlarmPct" placeholder="90" title="Будильник и Таймер (%)">
+        <input type="number" min="0" max="100" id="volSysPct" placeholder="70" title="Системные звуки и уведомления (%)">
+        <input type="number" min="0" max="100" id="volAiPct" placeholder="80" title="Голосовые ответы Джарвиса ИИ (%)">
+        <input type="number" min="0" max="100" id="volMusicPct" placeholder="75" title="Музыка / USB-поток / Радио / MP3 (%)">
       </div>
       <label class="chk"><input type="checkbox" id="alarmEnabled"> Будильник (Час / Мин / Текст / Пищалка)</label>
       <div style="display:flex;gap:4px;"><input type="number" min="0" max="23" id="alarmHour" style="width:55px;" placeholder="07" title="Часы (0..23)"><input type="number" min="0" max="59" id="alarmMin" style="width:55px;" placeholder="30" title="Минуты (0..59)"><input type="text" id="alarmText" placeholder="Доброе утро!" title="Текст сообщения будильника"><input type="number" min="0" max="255" id="buzzerPin" style="width:55px;" placeholder="0" title="GPIO пищалки будильника (0 = выкл)"></div>
@@ -661,6 +821,24 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <div style="display:flex;gap:4px;margin-top:4px;">
         <input type="text" id="proxyUser" placeholder="Логин прокси (опц.)">
         <input type="password" id="proxyPass" placeholder="Пароль прокси (опц.)">
+      </div>
+      <label title="Проводные интерфейсы: SPI Ethernet W5500 (RJ45) и USB Type-C / OTG">Проводная сеть: W5500 Ethernet / USB Type-C <span class="qbtn" onclick="showHelp('wired')">?</span></label>
+      <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:4px;">
+        <select id="wiredNetMode">
+          <option value="0">Провод: Выкл (Wi-Fi)</option>
+          <option value="1">Авто: W5500 -> USB -> Wi-Fi</option>
+          <option value="2">Только W5500 (RJ45)</option>
+          <option value="3">Только USB Type-C</option>
+        </select>
+        <select id="usbNetMode">
+          <option value="0">USB Serial / DTN-шлюз</option>
+          <option value="1">USB-OTG Net (только S3)</option>
+        </select>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:4px;">
+        <input type="number" id="ethCsPin" placeholder="W5500 CS (48)" title="CS W5500 на шине SPI-1">
+        <input type="number" id="ethIntPin" placeholder="INT (0)" title="Прерывание INT W5500 (опц.)">
+        <input type="number" id="ethRstPin" placeholder="RST (0)" title="Сброс RST W5500 (опц.)">
       </div>
     </div>
   </div>
@@ -896,23 +1074,41 @@ const fields = [
   'radio24Mode','wifiTxPower','wifiLongRange','manualCarousel','manualClockMode','manualClockRetMin','wifiSsid','wifiPass','ntpPool','gmtOffsetSec','ntpServerEnabled','imperialUnits',
   'mascotEmotion','mascotPhrase','buzzerPin','alarmEnabled','alarmHour','alarmMin','alarmText',
   'aiGatewayEnabled','pcHostIp','aiName','koboldPort','bridgePort','forwardLoraToVoice','relay1Pin','relay1Name','relay2Pin','relay2Name',
-  'gpsEnabled','gpsPwrPin','gpsRxPin','gpsTxPin','coordSource','fixedLat','fixedLon','fixedAlt',
+  'gpsEnabled','gpsPwrPin','gpsRxPin','gpsTxPin','coordSource','fixedLat','fixedLon','fixedAlt','gpsPrecisionBits',
   'sensorBaroModel','sensorHumModel','sensorLightModel','sensorLightPin','sensorWindModel','sensorWindPin','sensorLiqModel','sensorLiqPin1','sensorLiqPin2','tankEmptyCm','sensorDs18Pin','tempOffset','sensorSdaPin','sensorSclPin','extI2cSda','extI2cScl',
   'loraEnabled','loraTxEnabled','loraUseLdo','loraFreq','loraFreqOffset','loraChanNum','loraCustomModem','loraModemPreset','loraBw','loraSf','loraCr','loraRole','loraRebroadcast','loraHopLimit','loraBeaconSec','loraPosSec','loraTelMin','ipAutoPollEnabled','ipAutoPollMin','loraUnlicensed','loraOkToMqtt','loraChanUplink','loraChanDownlink','loraTxPower','loraTcxo','loraRxBoost','loraLdro',
   'loraCsPin','loraDio1Pin','loraRstPin','loraBusyPin','loraSckPin','loraMisoPin','loraMosiPin','loraFemPwrPin','loraFemCsdPin','loraFemRxPin','loraFemTxPin','loraVextPin','nodeShortName','nodeLongName','loraChanName','loraChanPsk','loraPrivKey','loraPubKey','loraAllowLegacyDm',
   'mqttEnabled','mqttServer','mqttPort','mqttUser','mqttPass','mqttTopic','mqttBridgeLora',
   'internalOledEnabled','internalOledMirror','internalOledBrightness','nightDimPct','extDispBus','extDispChip','extDispColors','mapCropShape','mapSnapZoom','extDispW','extDispH','extDispBrightness','extDispSdaMosi','extDispSclSclk','extDispCs','extDispDc','extDispRst','extDispBl',
-  'hwPresetId','btnPin','launcherBtnPin','launcherScreenEnabled','touchType','touchPin1','touchPin2','touchPin3','touchPin4','touchRot','carouselSec','faceScreenEnabled','statusScreenEnabled','clockScreenEnabled','ntpScreenEnabled','wifiSlideEnabled','batSlideEnabled','nodesListSlideEnabled','loraInfoSlideEnabled','chatScreenEnabled','calScreenEnabled',
+  'hwPresetId','btnPin','btn5Mode','prgExtPin','menuBtnPin','upBtnPin','downBtnPin','launcherBtnPin','launcherScreenEnabled','touchType','touchPin1','touchPin2','touchPin3','touchPin4','touchRot','carouselSec','faceScreenEnabled','statusScreenEnabled','clockScreenEnabled','ntpScreenEnabled','wifiSlideEnabled','batSlideEnabled','nodesListSlideEnabled','loraInfoSlideEnabled','chatScreenEnabled','calScreenEnabled',
   'ledLoraPin','ledTimerPin','ledTempPin','ledAlarmPin','ledNet24Pin','ledGpsPin','ledMqttPin','rgbMode','rgbRPin','rgbGPin','rgbBPin',
   'usbDetectPin','solarAdcPin','solarMaxV','batAdcPin','batDivMult','batProfile','ledNormPct','ledErrPct',
   'uiLang','apSsid','guestPortalEnabled','adminKey','adminRssiMin','pca9685Enabled','mcp23017Enabled',
   'ledWifiPin','ledBlePin','ledUsbPin','ledChgPin','ledBatPin','ledAiPin','ledNetPin','ledExtBatPin','ledSolarPin','solarMode','solarLuxMult',
   'tftCropX','tftCropY','tftCropW','tftCropH','tftZoomPct','intOledSleepMode','weatherZone',
-  'i2sBclkPin','i2sLrcPin','i2sDinPin','audioVolPct','sdCsPin',
-  'netWeatherSlideEnabled','analogClockScreenEnabled','analogSecHand','analogShape','analogBoxPos','analogTopFmt','analogBotFmt','analogLeftFmt','analogRightFmt',
+  'i2sBclkPin','i2sLrcPin','i2sDinPin','audioVolPct','volAlarmPct','volSysPct','volAiPct','volMusicPct','sdCsPin',
+  'netWeatherSlideEnabled','analogClockScreenEnabled','analogSecHand','analogSkin','analogShape','analogBoxPos','analogTopFmt','analogBotFmt','analogLeftFmt','analogRightFmt',
   'matrixStatusScreenEnabled','mapScreenEnabled','radarScreenEnabled','radarScaleM','radarFilter','radarMapBg',
-  'compassModel','magDeclination','magMountOffset','extBatEnabled','extBatAdcPin','extBatDivMult'
+  'compassModel','magDeclination','magMountOffset','extBatEnabled','extBatAdcPin','extBatDivMult',
+  'dtnKeepDays','dtnAutoSyncMeet','mqtt2Enabled','mqtt2BridgeLora','mqtt2Server','mqtt2Port','mqtt2User','mqtt2Pass','mqtt2Topic',
+  'mqtt3Mode','mqtt3BridgeLora','mqtt3FailoverPrimary','mqtt3Server','mqtt3Port','mqtt3User','mqtt3Pass','mqtt3Topic',
+  'wiredNetMode','ethCsPin','ethIntPin','ethRstPin','usbNetMode',
+  'lora1ChipType','lora2Enabled','lora2TxEnabled','lora2UseLdo','loraDualBridge','lora2ChipType','lora2Role','lora2Rebroadcast','lora2BeaconSec','lora2PosSec','lora2TelMin','lora2ChanName','lora2ChanPsk','lora2ChanUplink','lora2ChanDownlink','lora2OkToMqtt','lora2Freq','lora2FreqOffset','lora2ChanNum','lora2CustomModem','lora2ModemPreset','lora2Bw','lora2Sf','lora2Cr','lora2TxPower','lora2Tcxo','lora2RxBoost','lora2Ldro',
+  'lora2CsPin','lora2Dio1Pin','lora2RstPin','lora2BusyPin','lora2SckPin','lora2MisoPin','lora2MosiPin','lora2FemPwrPin','lora2FemCsdPin','lora2FemRxPin','lora2FemTxPin'
 ];
+function switchLoraBandTab(b){
+  ['lora_band_1','user_band_1'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.display=(b===1)?'block':'none';});
+  ['lora_band_2','user_band_2'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.display=(b===2)?'block':'none';});
+  ['btn_lband_1','btn_uband_1'].forEach(id=>{const e=document.getElementById(id);if(e)e.classList.toggle('active',b===1);});
+  ['btn_lband_2','btn_uband_2'].forEach(id=>{const e=document.getElementById(id);if(e)e.classList.toggle('active',b===2);});
+}
+function updBandBtnLabels(){
+  const f1=Math.floor(parseFloat(document.getElementById('loraFreq')?.value)||869);
+  const f2=Math.floor(parseFloat(document.getElementById('lora2Freq')?.value)||433);
+  ['btn_lband_1','btn_uband_1'].forEach(id=>{const e=document.getElementById(id);if(e)e.innerText=f1+' МГц';});
+  ['btn_lband_2','btn_uband_2'].forEach(id=>{const e=document.getElementById(id);if(e)e.innerText=f2+' МГц';});
+}
+
 window.helpDb = {
   bus: '<b>Шины периферии и свободные пины (ESP32-S3 / C3 / Classic):</b><ul style="margin:6px 0;padding-left:18px;">' +
     '<li><b>I2C-0 (по умолч.):</b> Heltec V3/V4 = <code>SDA 17, SCL 18</code>; S3 Mini/C3 = <code>8, 9</code>; Classic = <code>21, 22</code>. Адреса: <code>PCA9685 (0x40..0x43)</code>, <code>MCP23017 (0x20..0x27)</code>.</li>' +
@@ -972,8 +1168,13 @@ window.helpDb = {
     '<li><b>8 кликов:</b> инверсия цветов экрана.</li>' +
     '<li><b>9 кликов:</b> быстрый запуск/остановка таймера (5 мин).</li>' +
     '<li><b>10 кликов:</b> переключение карусели <code>Авто (А) <-> Ручной (Р)</code>.</li>' +
-    '<li><b>Удержание (≥ 0.8 сек):</b> открыть экранное меню (1 клик — выбор, удержание — подтвердить).</li></ul>'
+    '<li><b>Удержание (≥ 0.8 сек):</b> открыть экранное меню (1 клик — выбор, удержание — подтвердить).</li></ul>',
+  wired: '<b>Проводное подключение к роутерам (MikroTik / OpenWrt) и спутниковым терминалам:</b><ul style="margin:6px 0;padding-left:18px;">' +
+    '<li><b>1. Аппаратный модуль W5500 Ethernet (RJ45, SPI-1):</b> работает на <b>всех</b> платах (ESP32-S3, C3, Classic). Подключается к свободной шине SPI-1 (Heltec V4: <code>MOSI 45, SCLK 47, CS 48</code>). Обеспечивает 100 Мбит/с без нагрузки на CPU и автоматический переход на резерв при обрыве кабеля.</li>' +
+    '<li><b>2. Прямой USB Type-C / OTG (только ESP32-S3):</b> чипы <b>ESP32-S3</b> имеют аппаратный контроллер USB-OTG и могут определяться роутером MikroTik / Linux как USB-сетевая карта (<code>CDC-ECM / NCM</code>). Чипы <b>ESP32-C3</b> и <b>ESP32 Classic</b> аппаратного USB-OTG <b>не имеют</b> — на них через Type-C работает универсальный консольный DTN-шлюз (<code>spool_stat / spool_pull / spool_push</code> на 115200 бод).</li>' +
+    '<li><b>3. Внешние адаптеры USB↔RJ45 (RTL8152 / AX88772):</b> требуют режима USB Host + кастомного драйвера lwIP; в полевых условиях рекомендуется использовать <b>W5500 SPI</b> как основной стабильный канал, а USB Type-C — как резервный шлюз.</li></ul>'
 };
+
 window.showHelp = function(t){var el=document.getElementById('help_body');el.style.whiteSpace='normal';el.innerHTML=window.helpDb[t]||'';document.getElementById('help_modal').style.display='flex';};
 
 window.showHelp = function(t){var el=document.getElementById('help_body');el.style.whiteSpace='normal';el.innerHTML=window.helpDb[t]||'';document.getElementById('help_modal').style.display='flex';};
@@ -1065,24 +1266,45 @@ function loadCfg(){
       Object.keys(d.car).forEach(k=>{const el=document.getElementById('car_'+k);if(el){if(el.type==='checkbox')el.checked=!!d.car[k];else el.value=String(d.car[k]);}});
       for(let i=1;i<=5;i++){if(d.car.scrChip)document.getElementById('car_scrChip_'+i).value=d.car.scrChip[i-1]||0;if(d.car.scrCs)document.getElementById('car_scrCs_'+i).value=d.car.scrCs[i-1]||0;if(d.car.scrRole)document.getElementById('car_scrRole_'+i).value=d.car.scrRole[i-1]||i;}
     }
+    if(d.chip){
+      const cb=document.getElementById('chip_badge');
+      if(cb)cb.innerText='['+d.chip+(d.brd?' | '+d.brd:'')+']';
+      if(d.wfHw===0){
+        ['wifiSsid','wifiPass','apSsid'].forEach(id=>{const e=document.getElementById(id);if(e){e.style.opacity='0.55';e.title='Встроенный Wi-Fi отсутствует в чипе (требуется внешний модуль)';}});
+      }
+      if(d.blHw===0){
+        const r24=document.getElementById('radio24Mode');
+        if(r24&&r24.options[1])r24.options[1].text='1 - BLE (нет в чипе — внешн.)';
+      }
+    }
     toggleEvMode(document.getElementById('car_powerType')?.value||'0');
     const mm=d.enabledModulesMask||0;window.curModMask=mm;
     document.querySelectorAll('.mod-chk').forEach(c=>{c.checked=!!(mm&parseInt(c.dataset.bit));});
     if(d.ledPin2)for(let i=0;i<14;i++){if(document.getElementById('ld2_'+i))document.getElementById('ld2_'+i).value=d.ledPin2[i]||0;if(document.getElementById('ldp_'+i))document.getElementById('ldp_'+i).value=d.ledPol[i]||0;}
     if(d.extSens)for(let i=0;i<4;i++){const x=d.extSens[i];if(document.getElementById('esm_'+i)){document.getElementById('esm_'+i).value=x.m||0;document.getElementById('esa_'+i).value=x.a||'';document.getElementById('esz_'+i).value=x.z||2;document.getElementById('ess_'+i).checked=!!x.s;document.getElementById('esl_'+i).checked=!!x.l;}}
-    if(d.analogShape!==undefined)window.detState.analog={shape:d.analogShape,bpos:d.analogBoxPos,sec:d.analogSecHand,top:d.analogTopFmt,bot:d.analogBotFmt,lft:d.analogLeftFmt,rgt:d.analogRightFmt};
+    if(d.analogShape!==undefined)window.detState.analog={skin:d.analogSkin||0,shape:d.analogShape,bpos:d.analogBoxPos,sec:d.analogSecHand,top:d.analogTopFmt,bot:d.analogBotFmt,lft:d.analogLeftFmt,rgt:d.analogRightFmt};
     if(d.radarScaleM!==undefined)window.detState.radar={sc:d.radarScaleM,flt:d.radarFilter,mbg:d.radarMapBg||0};
     if(d.mapCropShape!==undefined)window.detState.map={shp:d.mapCropShape};
-    if(d.analogShape!==undefined){
-      window.detState.analog={shape:d.analogShape,bpos:d.analogBoxPos,sec:d.analogSecHand,top:d.analogTopFmt,bot:d.analogBotFmt,lft:d.analogLeftFmt,rgt:d.analogRightFmt};
-    }
-    if(d.radarScaleM!==undefined){
-      window.detState.radar={sc:d.radarScaleM,flt:d.radarFilter,mbg:d.radarMapBg||0};
-    }
-    if(d.mapCropShape!==undefined){
-      window.detState.map={shp:d.mapCropShape};
-    }
-    rebuildRelaysTable();syncMods();updBrightLabels();window.cfgLoaded=true;
+    fetch('/api/cfg_backup',{cache:'no-store'}).then(r=>r.json()).then(bk=>{
+      if(bk&&Object.keys(bk).length>2){
+        let needSync=false;
+        fields.forEach(k=>{
+          const el=document.getElementById(k);
+          if(el&&bk[k]!==undefined){
+            const curV=el.type==='checkbox'?(el.checked?'1':'0'):String(el.value);
+            const bkV=(k==='gmtOffsetSec')?String(Math.round((Number(bk[k])/3600)*2)/2):String(bk[k]);
+            if(curV!==bkV){
+              if(el.type==='checkbox')el.checked=(bk[k]==='1'||bk[k]===true);
+              else el.value=bkV;
+              needSync=true;
+            }
+          }
+        });
+        updBrightLabels();updBandBtnLabels();
+      }
+    }).catch(()=>{});
+    if(document.getElementById('launcherBtnPin_r')&&document.getElementById('launcherBtnPin'))document.getElementById('launcherBtnPin_r').value=document.getElementById('launcherBtnPin').value;
+    rebuildRelaysTable();syncMods();updBrightLabels();updBandBtnLabels();window.cfgLoaded=true;
   });
 }
 
@@ -1096,11 +1318,12 @@ function updBrightLabels(){
 function saveAll(noReboot){
   if(!window.cfgLoaded){alert('Конфиг ещё не загружен с платы, сохранение заблокировано!');return;}
   const o={};
-  fields.forEach(k=>{const el=document.getElementById(k);if(el){if(k==='gmtOffsetSec')o[k]=String(Math.round((parseFloat(el.value)||0)*3600));else o[k]=el.type==='checkbox'?(el.checked?'1':'0'):String(el.value);}});
+  fields.forEach(k=>{const el=document.getElementById(k);if(el){if(k==='gmtOffsetSec')o[k]=String(Math.round((parseFloat(String(el.value).replace(',','.'))||0)*3600));else o[k]=el.type==='checkbox'?(el.checked?'1':'0'):String(el.value);}});
   let m=0;for(let i=0;i<7;i++){const cb=document.getElementById('ad'+i);if(cb&&cb.checked)m|=(1<<i);}
   o.alarmDaysMask=String(m);
   o.enabledModulesMask=String(window.curModMask||0);
   const da=window.detState.analog,dr=window.detState.radar,dm=window.detState.map;
+  o.analogSkin=String(da.skin||0);
   o.analogShape=String(da.shape);
   o.analogBoxPos=String(da.bpos);
   o.analogSecHand=String(da.sec);
@@ -1130,7 +1353,7 @@ function saveAll(noReboot){
   });
 }
 
-window.detState={analog:{shape:0,bpos:1,sec:1,top:0,bot:0,lft:2,rgt:3},radar:{sc:1000,flt:0,mbg:0},map:{shp:0},wList:[{pr:0,ct:'Москва',ak:'',lat:55.7558,lon:37.6173,gps:0,scr:1}]};
+window.detState={analog:{skin:0,shape:0,bpos:1,sec:1,top:0,bot:0,lft:2,rgt:3},radar:{sc:1000,flt:0,mbg:0},map:{shp:0},wList:[{pr:0,ct:'Москва',ak:'',lat:55.7558,lon:37.6173,gps:0,scr:1}]};
 function renderWeatherSlotsUi(){
   const box=document.getElementById('dm_w_list');if(!box)return;
   box.innerHTML=window.detState.wList.map((w,i)=>`<div style="display:flex;gap:8px;align-items:stretch;background:#0f172a;border:1px solid ${w.scr?'#38bdf8':'#334155'};border-radius:6px;padding:7px;margin-bottom:6px;flex-wrap:wrap;">
@@ -1143,7 +1366,8 @@ function renderWeatherSlotsUi(){
         <b style="color:#7dd3fc;">#${i+1}</b>
       <select style="flex:1;margin:0;padding:4px;" onchange="window.detState.wList[${i}].pr=parseInt(this.value);renderWeatherSlotsUi();markWeatherDirty(true);">
         <option value="0" ${w.pr==0?'selected':''}>Open-Meteo (Без ключа)</option>
-        <option value="3" ${w.pr==3?'selected':''}>wttr.in (Без ключа)</option>
+        <option value="3" ${w.pr==3?'selected':''}>MET Norway / Yr.no (Без ключа)</option>
+        <option value="7" ${w.pr==7?'selected':''}>MSN Weather (Без ключа)</option>
         <option value="2" ${w.pr==2?'selected':''}>WeatherAPI (Ключ)</option>
         <option value="5" ${w.pr==5?'selected':''}>OpenWeatherMap (Ключ)</option>
         <option value="1" ${w.pr==1?'selected':''}>Яндекс.Погода (Ключ)</option>
@@ -1152,7 +1376,7 @@ function renderWeatherSlotsUi(){
       </select>
       ${window.detState.wList.length>1?`<button type="button" class="warn" style="margin:0;padding:3px 7px;" onclick="window.detState.wList.splice(${i},1);renderWeatherSlotsUi();markWeatherDirty(true);">🗑</button>`:''}
     </div>
-    ${w.pr>0&&w.pr!=3?`<input type="text" value="${w.ak||''}" placeholder="${w.pr==6?'URL с {lat}, {lon}, {city}':'API-ключ / Токен провайдера'}" style="margin:0 0 4px 0;padding:4px;" oninput="markWeatherDirty(true)" onchange="window.detState.wList[${i}].ak=this.value;">`:''}
+    ${w.pr>0&&w.pr!=3&&w.pr!=7?`<input type="text" value="${w.ak||''}" placeholder="${w.pr==6?'URL с {lat}, {lon}, {city}':'API-ключ / Токен провайдера'}" style="margin:0 0 4px 0;padding:4px;" oninput="markWeatherDirty(true)" onchange="window.detState.wList[${i}].ak=this.value;">`:''}
     <div style="display:flex;gap:4px;margin-bottom:4px;">
       <input type="text" value="${w.ct||''}" placeholder="${(w.pr==2||w.pr==3||w.pr==5)?'Город (Латиница/Кириллица -> транслит)':'Город (напр. Златоуст)'}" style="flex:1;margin:0;padding:4px;" oninput="this.value=this.value.replace(/[^a-zA-Zа-яА-ЯёЁ0-9\\s\\-]/g,'');markWeatherDirty(true)" onchange="window.detState.wList[${i}].ct=this.value;drawWeatherPreviewModal();">
       <button type="button" class="sec" style="margin:0;padding:4px 8px;" onclick="geoLookupCity(${i});markWeatherDirty(true);" title="Найти координаты города">🔍</button>
@@ -1187,8 +1411,10 @@ function drawWeatherPreviewModal(){
   window.detState.wList.forEach((w,i)=>{
     const cv=document.getElementById('w_prev_cv_'+i);if(!cv)return;
     const g=cv.getContext('2d');g.fillStyle='#000';g.fillRect(0,0,128,64);
-    g.fillStyle='#fff';g.font='10px monospace';
-    g.fillText((w.gps?'GPS':(w.ct||'Москва')).slice(0,18),2,11);
+    const prNames=['Open-Meteo','Яндекс','WeatherAPI','MET Norway','Gismeteo','OpenWeather','Custom','MSN'];
+    const pLbl=prNames[w.pr||0]||'Open-Meteo';
+    g.fillStyle='#fff';g.font='9px monospace';
+    g.fillText(((w.gps?'GPS':(w.ct||'Москва'))+' '+pLbl).slice(0,21),2,11);
     g.font='bold 18px monospace';
     const tTxt=(w.t!==undefined&&w.t!==null)?((w.t>0?'+':'')+Number(w.t).toFixed(1)+'°'):'--.-';
     g.fillText(tTxt,2,36);
@@ -1234,16 +1460,30 @@ async function openDetModal(kind){
   const t=document.getElementById('dm_title'),b=document.getElementById('dm_body');
   if(kind==='weather'){
     t.innerText='Сетевая погода (до 10 источников)';
-    try{const r=await fetch('/api/weather_src');const a=await r.json();if(Array.isArray(a)&&a.length)window.detState.wList=a;}catch(e){}
     b.innerHTML=`<div id="dm_w_list"></div><div style="display:flex;gap:6px;margin-top:4px;">`+
       (window.detState.wList.length<10?`<button type="button" class="ok" style="margin:0;flex:1;" onclick="if(window.detState.wList.length<10){window.detState.wList.push({pr:0,ct:'Москва',ak:'',lat:55.7558,lon:37.6173,gps:0,scr:1});renderWeatherSlotsUi();markWeatherDirty(true);}">➕ Добавить источник</button>`:'')+
       `<button type="button" id="btn_w_test" class="sec" disabled style="margin:0;flex:1;" onclick="testWeatherSlotsNow()">✔ Актуально</button></div>`;
     renderWeatherSlotsUi();
+    fetch('/api/weather_src').then(r=>r.json()).then(a=>{if(Array.isArray(a)&&a.length){window.detState.wList=a;renderWeatherSlotsUi();}}).catch(()=>{});
   }else if(kind==='analog'){
-    t.innerText='Настройка аналоговых часов';
+    t.innerText='Настройка аналоговых часов и циферблатов';
     const d=window.detState.analog;
-    const opts=(p)=>`<option value="0">${p}:Выкл</option><option value="1">${p}:ДД.ММ.ГГ|ДН</option><option value="2">${p}:МММ'ГГ</option><option value="3">${p}:ДД|ДН</option><option value="4">${p}:ДН|ДД</option><option value="5">${p}:МММ</option><option value="6">${p}:ГГГГ</option><option value="7">${p}:ДД</option><option value="8">${p}:ДН</option>`;
-    b.innerHTML=`<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:6px;">
+    const opts=(p)=>`<option value="0">${p}:Выкл</option><option value="1">${p}:ДД.ММ.ГГ|ДН</option><option value="2">${p}:МММ'ГГ</option><option value="3">${p}:ДД|ДН</option><option value="4">${p}:ДН|ДД</option><option value="5">${p}:МММ</option><option value="6">${p}:ГГГГ</option><option value="7">${p}:ДД</option><option value="8">${p}:ДН</option><option value="9">${p}:Погода (T°)</option><option value="10">${p}:Дом/Сеть T°</option><option value="11">${p}:АКБ %</option>`;
+    b.innerHTML=`<div style="margin-bottom:6px;">
+      <label style="margin:0 0 3px 0;color:#7dd3fc;">Скин циферблата (только для цветных TFT, OLED до 1" всегда 1-бит классика):</label>
+      <select id="dm_a_skin" onchange="document.getElementById('dm_bg_row').style.display=(this.value=='4')?'flex':'none';">
+        <option value="0">0 — Классический</option>
+        <option value="1">1 — Дайвер Синий (Безель 15/30/45 + 12/6/9)</option>
+        <option value="2">2 — Тактический (Суб-шкалы Погода / АКБ)</option>
+        <option value="3">3 — Дуговой (Крупные цифры + ГГГГ.МММ.ДД.ДН)</option>
+        <option value="4">4 — Своя картинка / фон (TFT)</option>
+      </select>
+    </div>
+    <div id="dm_bg_row" style="display:${d.skin==4?'flex':'none'};gap:6px;align-items:center;margin-bottom:6px;background:#0f172a;padding:6px;border-radius:5px;border:1px solid #334155;">
+      <input type="file" id="dm_bg_file" accept="image/*" style="flex:1;margin:0;padding:3px;" onchange="uploadDialBgImage(this)">
+      <span id="dm_bg_st" style="font-size:11px;color:#4ade80;">JPG/PNG → TFT</span>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:6px;">
       <select id="dm_a_shp"><option value="0">Круглый</option><option value="1">Квадратный</option></select>
       <select id="dm_a_bpos"><option value="0">Внутри круга</option><option value="1">Снаружи (бока)</option></select>
       <label class="chk" style="margin:0;"><input type="checkbox" id="dm_a_sec"> Секундная (TFT)</label>
@@ -1251,7 +1491,7 @@ async function openDetModal(kind){
       <select id="dm_a_top">${opts('Верх')}</select><select id="dm_a_bot">${opts('Низ')}</select>
       <select id="dm_a_lft">${opts('Лево')}</select><select id="dm_a_rgt">${opts('Право')}</select>
     </div>`;
-    setTimeout(()=>{dm_a_shp.value=d.shape;dm_a_bpos.value=d.bpos;dm_a_sec.checked=!!d.sec;dm_a_top.value=d.top;dm_a_bot.value=d.bot;dm_a_lft.value=d.lft;dm_a_rgt.value=d.rgt;},10);
+    setTimeout(()=>{dm_a_skin.value=d.skin||0;dm_a_shp.value=d.shape;dm_a_bpos.value=d.bpos;dm_a_sec.checked=!!d.sec;dm_a_top.value=d.top;dm_a_bot.value=d.bot;dm_a_lft.value=d.lft;dm_a_rgt.value=d.rgt;},10);
   }else if(kind==='map'){
     t.innerText='Карта местности для экрана';
     b.innerHTML=`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -1286,7 +1526,7 @@ async function applyDetModal(){
     refreshState();
     return;
   }else if(k==='analog'){
-    window.detState.analog={shape:parseInt(dm_a_shp.value),bpos:parseInt(dm_a_bpos.value),sec:dm_a_sec.checked?1:0,top:parseInt(dm_a_top.value),bot:parseInt(dm_a_bot.value),lft:parseInt(dm_a_lft.value),rgt:parseInt(dm_a_rgt.value)};
+    window.detState.analog={skin:parseInt(dm_a_skin.value)||0,shape:parseInt(dm_a_shp.value),bpos:parseInt(dm_a_bpos.value),sec:dm_a_sec.checked?1:0,top:parseInt(dm_a_top.value),bot:parseInt(dm_a_bot.value),lft:parseInt(dm_a_lft.value),rgt:parseInt(dm_a_rgt.value)};
   }else if(k==='radar'){
     window.detState.radar={sc:parseInt(dm_rad_sc.value),flt:parseInt(dm_rad_flt.value),mbg:dm_rad_mbg.checked?1:0};
   }
@@ -1300,7 +1540,7 @@ function resetDetModal(){
     window.detState.wList=[{pr:0,ct:'Москва',ak:'',lat:55.7558,lon:37.6173,gps:0,scr:1}];
     renderWeatherSlotsUi();
   }else if(k==='analog'){
-    window.detState.analog={shape:0,bpos:1,sec:1,top:0,bot:0,lft:2,rgt:3};
+    window.detState.analog={skin:0,shape:0,bpos:1,sec:1,top:0,bot:0,lft:2,rgt:3};
     openDetModal('analog');
   }else if(k==='map'){
     window.detState.map={shp:0};
@@ -1310,6 +1550,20 @@ function resetDetModal(){
     openDetModal('radar');
   }
 }
+function uploadDialBgImage(inp){
+  const f=inp.files[0];if(!f)return;
+  const st=document.getElementById('dm_bg_st');if(st)st.innerText='⏳ Сжатие...';
+  const img=new Image();
+  img.onload=()=>{
+    const c=document.createElement('canvas');c.width=120;c.height=96;
+    const g=c.getContext('2d');g.drawImage(img,0,0,120,96);
+    const d=g.getImageData(0,0,120,96).data;let hx='';
+    for(let i=0;i<120*96;i++){const b=(d[i*4]&0xE0)|((d[i*4+1]>>3)&0x1C)|(d[i*4+2]>>6);hx+=b.toString(16).padStart(2,'0');}
+    fetch('/api/dial_bg',{method:'POST',headers:{'Content-Type':'text/plain'},body:hx}).then(()=>{if(st)st.innerText='✔ Загружено';});
+  };
+  img.src=URL.createObjectURL(f);
+}
+
 function openAdcQuick(kind){
   window.curAdcKind=kind;
   const b=document.getElementById('aq_body'),t=document.getElementById('aq_title');
@@ -1351,7 +1605,10 @@ function copyKey(id){const el=document.getElementById(id),t=el.type;el.type='tex
 function togglePrivKey(){const el=document.getElementById('loraPrivKey');el.type=(el.type==='password')?'text':'password';}
 function regenPkiKeys(){if(confirm('Сгенерировать новую пару ключей Curve25519? Старый публичный ключ перестанет работать.'))fetch('/api/gen_keys').then(r=>r.json()).then(d=>{document.getElementById('loraPrivKey').value=d.priv;document.getElementById('loraPubKey').value=d.pub;});}
 function refreshState(){
-  fetch('/api/state').then(r=>r.json()).then(s=>{
+  if(window.stBusy)return;
+  window.stBusy=true;
+  const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),4500);
+  fetch('/api/state',{signal:ac.signal}).then(r=>r.json()).then(s=>{
     document.getElementById('st_gps_t').innerText=s.gpsTime;document.getElementById('st_net_t').innerText=s.netTime;
     document.getElementById('st_lora_t').innerText=s.loraTime||'--:--:--';
     document.getElementById('st_esp_t').innerText=s.espTime||'--:--:--';
@@ -1372,15 +1629,36 @@ function refreshState(){
       const toDeg=(s.wDir+180)%360,dirs=['С','СВ','В','ЮВ','Ю','ЮЗ','З','СЗ'],dTxt=dirs[Math.floor(((toDeg+22)%360)/45)];
       wEl.innerHTML='<span style="display:inline-block;transform:rotate('+toDeg+'deg);font-weight:700;">↑</span> '+dTxt+' '+Number(s.wSpd).toFixed(1)+' м/с';
     }else{wEl.textContent='';}
-    document.getElementById('st_ldbg').innerText=s.ldbg;document.getElementById('st_out').innerText=s.netStr;
-    document.getElementById('st_ip').innerText=s.ip;document.getElementById('st_mq').innerText=s.mqtt?'ONLINE':'OFF';
-    const loraOk=(s.ldbg||'').indexOf('OK')>=0,aiOk=!!s.aiOn,lanOk=!!s.ip&&s.ip!=='0.0.0.0';
-    document.getElementById('ind_lora').style.color=loraOk?'#4ade80':'#64748b';
-    document.getElementById('ind_mq').style.color=s.mqtt?'#4ade80':'#64748b';
-    document.getElementById('ind_ai').style.color=aiOk?'#4ade80':'#64748b';
-    document.getElementById('ind_lan').style.color=lanOk?'#4ade80':'#64748b';
+    document.getElementById('st_out').innerText=s.netStr;
+    const b1=s.b1||869,b2=s.b2||433,hasL2=!!s.l2en;
+    const lora1Ok=(s.ldbg||'').indexOf('OK')>=0,lora2Ok=(s.l2dbg||'').indexOf('OK')>=0,loraOk=lora1Ok||lora2Ok;
+    document.getElementById('st_ldbg').innerText=hasL2?(s.ldbg+' | '+s.l2dbg):s.ldbg;
+    const mqCnt=(s.mq1en?1:0)+(s.mq2en?1:0)+(s.mq3en?1:0);
+    let mqRow=s.mqtt?'ON':'OFF';
+    if(mqCnt>1){
+      const pArr=[];
+      if(s.mq1en)pArr.push('1='+(s.mqtt?'ON':'офф'));
+      if(s.mq2en)pArr.push('2='+(s.mq2?'ON':'офф'));
+      if(s.mq3en)pArr.push('3='+(s.mq3?'ON':'офф'));
+      mqRow=pArr.join(' ');
+    }
+    const l1Lbl=hasL2?('LoRa'+String(b1)[0]):'LoRa';
+    const l2Html=hasL2?` | <span onclick="document.getElementById('traf_modal').style.display='flex'" style="cursor:pointer;color:#38bdf8;text-decoration:underline;">LoRa${String(b2)[0]} RX/TX: <b>${s.l2rx||0}/${s.l2tx||0}</b></span>`:'';
+    document.getElementById('st_net_row').innerHTML=`IP: <b>${s.ip}</b> | MQTT: <b>${mqRow}</b> | <span onclick="document.getElementById('traf_modal').style.display='flex'" style="cursor:pointer;color:#38bdf8;text-decoration:underline;">${l1Lbl} RX/TX: <b>${s.lrx}/${s.ltx}</b></span>${l2Html}`;
+    const anyMq=!!(s.mqtt||s.mq2||s.mq3),aiOk=!!s.aiOn,lanOk=!!s.ip&&s.ip!=='0.0.0.0';
+    const dot=on=>`<span style="color:${on?'#4ade80':'#64748b'};">●</span>`;
+    const loraHdr=hasL2?`LoRa ${b1} ${dot(lora1Ok)} | ${b2} ${dot(lora2Ok)}`:`${dot(lora1Ok)} LoRa`;
+    let mqHdr=`${dot(s.mqtt)} MQTT`;
+    if(mqCnt>1){
+      const mp=[];
+      if(s.mq1en)mp.push(`1 ${dot(s.mqtt)}`);
+      if(s.mq2en)mp.push(`2 ${dot(s.mq2)}`);
+      if(s.mq3en)mp.push(`3 ${dot(s.mq3)}`);
+      mqHdr='MQTT '+mp.join(' | ');
+    }
+    document.getElementById('chat_hdr_bar').innerHTML=`Чат ( ${loraHdr} / ${mqHdr} / ${dot(aiOk)} ИИ / ${dot(lanOk)} Лок. )`;
     const bAir=document.getElementById('btn_send_air'),bAi=document.getElementById('btn_send_ai');
-    bAir.disabled=!(loraOk||s.mqtt);bAir.style.background=(loraOk||s.mqtt)?'#0284c7':'#334155';
+    bAir.disabled=!(loraOk||anyMq);bAir.style.background=(loraOk||anyMq)?'#0284c7':'#334155';
     bAi.disabled=!aiOk;bAi.style.background=aiOk?'#059669':'#334155';
     document.getElementById('btn_r1').innerText='Реле 1: '+(s.r1?'ON':'OFF');document.getElementById('btn_r2').innerText='Реле 2: '+(s.r2?'ON':'OFF');
     if(!window.userEditedForm){
@@ -1389,73 +1667,197 @@ function refreshState(){
       if(mck&&s.mClk!==undefined)mck.checked=!!s.mClk;
       if(al&&s.almEn!==undefined)al.checked=!!s.almEn;
     }
-    document.getElementById('st_lcnt').innerText=s.lrx+'/'+s.ltx;
+    if(document.getElementById('st_lcnt'))document.getElementById('st_lcnt').innerText=s.lrx+'/'+s.ltx;
     const esc=v=>String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     const fmtSnr=v=>(v===undefined||v===null||v===0)?'-':Number(v).toFixed(1);
     const fmtAgo=sec=>(sec<60)?(sec+'с'):(sec<3600?Math.floor(sec/60)+'м':(sec<86400?Math.floor(sec/3600)+'ч':Math.floor(sec/86400)+'д'));
     window.lastState=s;
-    const roleMap={0:['CL','CLIENT',''],1:['CM','CLIENT_MUTE','🙊'],2:['RTR','ROUTER','📶'],3:['RTL','ROUTER_LATE','🔄'],4:['REP','REPEATER','📣'],5:['TRK','TRACKER','🧭'],6:['SENS','SENSOR','🌡'],7:['TAK','TAK','🗺'],8:['HID','CLIENT_HIDDEN','👻'],9:['LOST','LOST_AND_FOUND','🆘'],10:['TRK-T','TAK_TRACKER','🪐'],11:['RTC','ROUTER_CLIENT','🔂']};
-    const nodeTier=n=>{const v=String(n.via||''),imp=(n.imp&&(v==='IMPORT'||v==='')),ag=n.ago||0,rf=(Number(n.rssi||0)!==0||Number(n.snr||0)!==0);if(imp||!n.live||ag>10800)return 2;if(ag<=900&&(rf||v.indexOf('MQTT')>=0||v==='IP'||v==='BLE'))return 0;return 1;};
-    const sortedNodes=(s.nodes||[]).slice().sort((a,b)=>(nodeTier(a)-nodeTier(b))||((b.fav?1:0)-(a.fav?1:0))||((a.ago||0)-(b.ago||0)));
-    window.lastNodes=sortedNodes;
-    document.getElementById('nodes_tbl').innerHTML=sortedNodes.map(n=>{
-      const lk=window.nodeSelLock[n.id],isSel=(lk&&Date.now()<lk.t)?lk.v:!!n.sel,rl=roleMap[n.rl]||['CL','CLIENT',''],ic=[];
-      if(rl[2])ic.push(`<span title="Роль: ${rl[1]}">${rl[2]}</span>`);
-      else if(n.hid)ic.push('<span title="Скрытый узел (из списка соседей)">👻</span>');
-      const viaS=String(n.via||''),isImp=(n.imp&&(viaS==='IMPORT'||viaS===''));
-      if(isImp)ic.push('<span title="Импортирована из кэша NodeDB (ещё не отмечалась вживую)">📥</span>');
-      if(isSel)ic.push('<span title="Сохранённая нода (выводится слайдом на экран)">💾</span>');
-      if(n.fav)ic.push('<span title="Избранный узел">⭐</span>');
-      if(n.mut)ic.push('<span title="Без уведомлений (звук и вспышки отключены)">🔇</span>');
-      if(n.ign)ic.push('<span title="Игнорируемый узел (скрыт из чата и экрана)">🚫</span>');
-      if(viaS==='IP'&&n.note)ic.push(`<span style="font-size:11px;color:#38bdf8;" title="Период опроса IP-датчика">${esc(n.note)}</span>`);
-      const fmtDt=ep=>{if(!ep||ep<1700000000)return 'нет метки времени';const d=new Date(ep*1000);return String(d.getDate()).padStart(2,'0')+'.'+String(d.getMonth()+1).padStart(2,'0')+'.'+d.getFullYear()+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
-      const agoS=n.ago||0,hasRf=(Number(n.rssi||0)!==0||Number(n.snr||0)!==0),isLive=!!n.live;
-      const hasLora=viaS.indexOf('LoRa')>=0,hasMq=viaS.indexOf('MQTT')>=0,rssiN=Number(n.rssi||0);
-      const isGray=(isImp||!isLive||agoS>10800);
-      const isOnline=!isGray&&agoS<=900&&(hasRf||(hasMq&&!!s.mqtt)||(viaS==='IP'&&!!s.ip&&s.ip!=='0.0.0.0'&&!s.apMode)||(viaS==='BLE'));
-      let chIco='';
-      if(isImp)chIco='<span title="Импорт">📥</span>';
-      else{
-        if(hasLora)chIco+='<span title="LoRa">📡</span>';
-        if(hasMq)chIco+='<span title="MQTT">🌐</span>';
-        if(viaS==='IP')chIco+='<span title="Wi-Fi / IP датчик">📶</span>';
-        if(viaS==='BLE')chIco+='<span title="Bluetooth (BLE) датчик">🔵</span>';
-        if(!chIco)chIco='•';
-      }
-      const cellTip=isImp?`Импортирована: ${fmtDt(n.ts)}`:`Последний отклик (${viaS||'эфир'}): ${fmtDt(n.ts)}`;
-      const topRow=isOnline?`<b>${fmtAgo(agoS)}</b>`:'';
-      const subRow=isOnline?'':`<div style="font-size:10.5px;color:#94a3b8;white-space:nowrap;">${chIco} ${fmtAgo(agoS)}</div>`;
-      let sigHtml='- / -',sigTip='Нет активного сигнала (ожидание / пауза)';
-      if(isOnline){
-        if(hasLora&&hasRf){sigHtml=`${n.rssi||'-'} / ${fmtSnr(n.snr)}`;sigTip=hasMq?'LoRa: RSSI / С/Ш + MQTT 🌐':'LoRa: RSSI / С/Ш';}
-        else if(viaS==='IP'){sigHtml=rssiN?`${rssiN} / 📶`:'📶';sigTip=rssiN?'Wi-Fi: RSSI':'Wi-Fi';}
-        else if(viaS==='BLE'){sigHtml=rssiN?`${rssiN} / 🔵`:'🔵';sigTip=rssiN?'BLE: RSSI':'BLE';}
-        else if(hasMq){sigHtml='🌐';sigTip='MQTT';}
-      }
-      const viaShow=isOnline?(viaS||'--'):'--',thShow=isOnline?n.th:'--',thTip=isOnline?(n.thFull||n.th):('Устаревшие данные ('+(n.thFull||n.th)+')');
-      return `<tr style="${isGray?'opacity:0.65;':''}"><td><input type="checkbox" ${isSel?'checked':''} onchange="toggleNode('${n.id}',this.checked)"></td><td><b>${esc(n.alias||n.lname)}</b>${n.pki?' 🔒':''}</td><td><b>${esc(n.name)}</b></td><td title="${rl[1]}" style="color:#7dd3fc;font-weight:700;">${rl[0]}</td><td>${esc(n.id)}</td><td>${esc(viaShow)}</td><td title="${esc(thTip)}" style="max-width:92px;white-space:normal;line-height:1.25;font-size:11px;">${esc(thShow)}</td><td title="${sigTip}" style="cursor:help;">${sigHtml}</td><td title="${cellTip}" style="line-height:1.2;cursor:help;">${topRow}${subRow}</td><td><button class="sec" style="margin:0;padding:2px 7px;" onclick="openNodeInfo('${n.id}')">Инфо</button></td><td style="max-width:74px;white-space:normal;font-size:13px;">${ic.join(' ')||'-'}</td></tr>`;
-    }).join('');
+    renderChatBox(s);
+    fetch('/api/nodes_state').then(r=>r.json()).then(ns=>{
+      const roleMap={0:['CL','CLIENT',''],1:['CM','CLIENT_MUTE','🙊'],2:['RTR','ROUTER','📶'],3:['RTL','ROUTER_LATE','🔄'],4:['REP','REPEATER','📣'],5:['TRK','TRACKER','🧭'],6:['SENS','SENSOR','🌡'],7:['TAK','TAK','🗺'],8:['HID','CLIENT_HIDDEN','👻'],9:['LOST','LOST_AND_FOUND','🆘'],10:['TRK-T','TAK_TRACKER','🪐'],11:['RTC','ROUTER_CLIENT','🔂']};
+      const nodeTier=n=>{const v=String(n.via||''),imp=(n.imp&&(v==='IMPORT'||v==='')),ag=n.ago||0,rf=(Number(n.rssi||0)!==0||Number(n.snr||0)!==0);if(imp||!n.live||ag>10800)return 2;if(ag<=900&&(rf||v.indexOf('MQTT')>=0||v==='IP'||v==='BLE'))return 0;return 1;};
+      const sortedNodes=(ns.nodes||[]).slice().sort((a,b)=>(nodeTier(a)-nodeTier(b))||((b.fav?1:0)-(a.fav?1:0))||((a.ago||0)-(b.ago||0)));
+      window.lastNodes=sortedNodes;
+      document.getElementById('nodes_tbl').innerHTML=sortedNodes.map(n=>{
+        const lk=window.nodeSelLock[n.id],isSel=(lk&&Date.now()<lk.t)?lk.v:!!n.sel,rl=roleMap[n.rl]||['CL','CLIENT',''],ic=[];
+        if(rl[2])ic.push(`<span title="Роль: ${rl[1]}">${rl[2]}</span>`);
+        else if(n.hid)ic.push('<span title="Скрытый узел">👻</span>');
+        const viaS=String(n.via||''),isImp=(n.imp&&(viaS==='IMPORT'||viaS===''));
+        if(isImp)ic.push('<span title="Импорт">📥</span>');
+        if(isSel)ic.push('<span title="Слайд">💾</span>');
+        if(n.fav)ic.push('<span title="Избранный">⭐</span>');
+        if(n.mut)ic.push('<span title="Без звука">🔇</span>');
+        if(n.ign)ic.push('<span title="Игнор">🚫</span>');
+        if(viaS==='IP'&&n.note)ic.push(`<span style="font-size:11px;color:#38bdf8;">${esc(n.note)}</span>`);
+        const fmtDt=ep=>{if(!ep||ep<1700000000)return 'нет метки времени';const d=new Date(ep*1000);return String(d.getDate()).padStart(2,'0')+'.'+String(d.getMonth()+1).padStart(2,'0')+'.'+d.getFullYear()+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
+        const agoS=n.ago||0,hasRf=(Number(n.rssi||0)!==0||Number(n.snr||0)!==0),isLive=!!n.live;
+        const hasLora=viaS.indexOf('LoRa')>=0,hasMq=viaS.indexOf('MQTT')>=0,rssiN=Number(n.rssi||0);
+        const ipMaxSec=Math.max(900,((parseInt(document.getElementById('ipAutoPollMin')?.value)||4)*60*2)+60);
+        const maxOnSec=(viaS==='IP')?ipMaxSec:900;
+        const isGray=(isImp||!isLive||agoS>10800);
+        const isOnline=!isGray&&agoS<=maxOnSec&&(hasRf||(hasMq&&!!s.mqtt)||(viaS==='IP'&&!!s.ip&&s.ip!=='0.0.0.0'&&!s.apMode)||(viaS==='BLE'));
+        let chIco='';
+        if(isImp)chIco='📥';
+        else{if(hasLora)chIco+='📡';if(hasMq)chIco+='🌐';if(viaS==='IP')chIco+='📶';if(viaS==='BLE')chIco+='🔵';if(!chIco)chIco='•';}
+        const cellTip=isImp?`Импортирована: ${fmtDt(n.ts)}`:`Отклик (${viaS||'эфир'}): ${fmtDt(n.ts)}`;
+        const topRow=isOnline?`<b>${fmtAgo(agoS)}</b>`:'';
+        const subRow=isOnline?'':`<div style="font-size:10.5px;color:#94a3b8;white-space:nowrap;">${chIco} ${fmtAgo(agoS)}</div>`;
+        let sigHtml='- / -';
+        if(isOnline){
+          if(hasLora&&hasRf)sigHtml=`${n.rssi||'-'} / ${fmtSnr(n.snr)}`;
+          else if(viaS==='IP')sigHtml=rssiN?`${rssiN} / 📶`:'📶';
+          else if(viaS==='BLE')sigHtml=rssiN?`${rssiN} / 🔵`:'🔵';
+          else if(hasMq)sigHtml='🌐';
+        }
+        const viaShow=isOnline?(viaS||'--'):'--',thShow=isOnline?n.th:'--';
+        return `<tr style="${isGray?'opacity:0.65;':''}"><td><input type="checkbox" ${isSel?'checked':''} onchange="toggleNode('${n.id}',this.checked)"></td><td><b>${esc(n.alias||n.lname)}</b>${n.pki?' 🔒':''}</td><td><b>${esc(n.name)}</b></td><td title="${rl[1]}" style="color:#7dd3fc;font-weight:700;">${rl[0]}</td><td>${esc(n.id)}</td><td>${esc(viaShow)}</td><td style="max-width:92px;white-space:normal;line-height:1.25;font-size:11px;">${esc(thShow)}</td><td>${sigHtml}</td><td title="${cellTip}" style="line-height:1.2;cursor:help;">${topRow}${subRow}</td><td><button class="sec" style="margin:0;padding:2px 7px;" onclick="openNodeInfo('${n.id}')">Инфо</button></td><td style="max-width:74px;white-space:normal;font-size:13px;">${ic.join(' ')||'-'}</td></tr>`;
+      }).join('');
+      if(typeof drawLiveMapPreview==='function')drawLiveMapPreview(s);
+      document.getElementById('home_nodes_tbl').innerHTML=sortedNodes.map(n=>`<tr><td>${esc(n.lname)}</td><td><b>${esc(n.name)}</b>${n.pki?' 🔒':''}</td><td>${esc(n.id)}</td><td>${esc(n.via)}</td><td>${n.rssi||'-'}</td><td>${fmtSnr(n.snr)}</td><td>${fmtAgo(n.ago||0)}</td></tr>`).join('');
+      if(document.getElementById('nodeInfoModal').style.display==='flex'&&window.curInfoId)renderNodeInfoBody(window.curInfoId);
+      const rxArr=(ns.rxLog||[]).slice().reverse(), txArr=(ns.txLog||[]).slice().reverse();
+      document.getElementById('rx_log_box').innerHTML=rxArr.length?rxArr.map(x=>`<div>${esc(x)}</div>`).join(''):'<div style="color:#64748b;">Жду данных...</div>';
+      document.getElementById('tx_log_box').innerHTML=txArr.length?txArr.map(x=>`<div>${esc(x)}</div>`).join(''):'<div style="color:#64748b;">Жду данных...</div>';
+      const sel=document.getElementById('chat_to'),cv=sel.value;
+      sel.innerHTML='<option value="broadcast">Общий канал</option>'+sortedNodes.map(n=>`<option value="${n.id}">ЛС: ${n.name}</option>`).join('');
+      if([...sel.options].some(o=>o.value===cv))sel.value=cv;
+    }).catch(()=>{});
+  }).catch(()=>{}).finally(()=>{clearTimeout(tm);window.stBusy=false;});
+}
 
-    if(typeof drawLiveMapPreview==='function')drawLiveMapPreview(s);
-    document.getElementById('home_nodes_tbl').innerHTML=sortedNodes.map(n=>`<tr><td>${esc(n.lname)}</td><td><b>${esc(n.name)}</b>${n.pki?' 🔒':''}</td><td>${esc(n.id)}</td><td>${esc(n.via)}</td><td>${n.rssi||'-'}</td><td>${fmtSnr(n.snr)}</td><td>${fmtAgo(n.ago||0)}</td></tr>`).join('');
-    const cb=document.getElementById('chat_box'),atBot=(cb.scrollHeight-cb.scrollTop-cb.clientHeight)<28;
-    cb.innerHTML=s.chat.map(m=>{
-      const v=m.v||0,lCol=(v&1)?'#4ade80':'#475569',mCol=(v&2)?'#f59e0b':'#475569';
-      const tag=v?`[<b style="color:${lCol}">L</b>|<b style="color:${mCol}">M</b>] `:'';
-      return `<div class="msg"><b>[${esc(m.t)}]</b> ${tag}<b>${esc(m.s)}:</b> ${esc(m.txt)}</div>`;
-    }).join('');
-    if(atBot)cb.scrollTop=cb.scrollHeight;
-    if(document.getElementById('nodeInfoModal').style.display==='flex'&&window.curInfoId)renderNodeInfoBody(window.curInfoId);
-    const rxArr=(s.rxLog||[]).slice().reverse(), txArr=(s.txLog||[]).slice().reverse();
-    document.getElementById('rx_log_box').innerHTML=rxArr.length?rxArr.map(x=>`<div>${esc(x)}</div>`).join(''):'<div style="color:#64748b;">Жду данных...</div>';
-    document.getElementById('tx_log_box').innerHTML=txArr.length?txArr.map(x=>`<div>${esc(x)}</div>`).join(''):'<div style="color:#64748b;">Жду данных...</div>';
-    const sel=document.getElementById('chat_to'),cv=sel.value;
-    sel.innerHTML='<option value="broadcast">Общий канал</option>'+s.nodes.map(n=>`<option value="${n.id}">ЛС: ${n.name}</option>`).join('');
-    if([...sel.options].some(o=>o.value===cv))sel.value=cv;
-  });
+window.chatSelMode=false;window.chatSelIds=new Set();window.chatTransCache={};
+function switchToPeerDm(peerId){
+  if(!peerId||peerId==='broadcast')return;
+  const sel=document.getElementById('chat_to');
+  if(![...sel.options].some(o=>o.value===peerId)){
+    const o=document.createElement('option');o.value=peerId;o.text='ЛС: '+peerId;sel.appendChild(o);
+  }
+  sel.value=peerId;
+  if(window.lastState)renderChatBox(window.lastState);
+  document.getElementById('chat_in').focus();
+}
+function renderChatBox(s){
+  const cb=document.getElementById('chat_box');if(!cb)return;
+  const esc=v=>String(v||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const curPeer=document.getElementById('chat_to')?.value||'broadcast';
+  const list=(s.chat||[]).filter(m=>(m.p||'broadcast')===curPeer);
+  const lastId=list.length?list[list.length-1].id:0;
+  const hasNew=(window.lastChatTopId!==lastId);
+  const atBot=hasNew||((cb.scrollHeight-cb.scrollTop-cb.clientHeight)<56);
+  window.lastChatTopId=lastId;
+  const b1=s.b1||869,b2=s.b2||433,hasL2=!!s.l2en;
+  const mqCnt=(s.mq1en?1:0)+(s.mq2en?1:0)+(s.mq3en?1:0);
+  cb.innerHTML=list.map(m=>{
+    const v=m.v||0;
+    let tag='';
+    if(v){
+      const parts=[];
+      if(hasL2){
+        if(v&16)parts.push(`<b style="color:#4ade80">L${b2}</b>`);
+        else parts.push(`<b style="color:${(v&1)?'#4ade80':'#475569'}">L${b1}</b>`);
+      }else{
+        parts.push(`<b style="color:${(v&1)?'#4ade80':'#475569'}">L</b>`);
+      }
+      if(mqCnt<=1){
+        parts.push(`<b style="color:${(v&2)?'#f59e0b':'#475569'}">M</b>`);
+      }else{
+        if(s.mq1en)parts.push(`<b style="color:${(v&2)?'#f59e0b':'#475569'}">M1</b>`);
+        if(s.mq2en)parts.push(`<b style="color:${(v&4)?'#fbbf24':'#475569'}">M2</b>`);
+        if(s.mq3en)parts.push(`<b style="color:${(v&8)?'#38bdf8':'#475569'}">M3</b>`);
+      }
+      tag=`[${parts.join('|')}] `;
+    }
+    const senderNode=(window.lastNodes||[]).find(n=>n.name===m.s||n.alias===m.s||n.lname===m.s);
+    const clickPeer=(m.p&&m.p!=='broadcast')?m.p:(senderNode?senderNode.id:'');
+    const sndHtml=clickPeer?`<b style="cursor:pointer;text-decoration:underline;" title="Открыть приватный чат с ${esc(m.s)}" onclick="switchToPeerDm('${clickPeer}')">${esc(m.s)}</b>`:`<b>${esc(m.s)}</b>`;
+    const chkHtml=window.chatSelMode?`<input type="checkbox" ${window.chatSelIds.has(m.id)?'checked':''} onchange="toggleChatSel(${m.id},this.checked)" style="width:14px;height:14px;margin-right:5px;vertical-align:middle;">`:'';
+    const trHtml=window.chatTransCache[m.id]?`<div style="font-size:11.5px;color:#7dd3fc;margin-left:14px;">🌐 ${esc(window.chatTransCache[m.id])}</div>`:'';
+    const rxHtml=m.rx?`<div style="margin-left:14px;margin-top:2px;"><span style="background:#1e293b;border:1px solid #334155;border-radius:10px;padding:1px 6px;font-size:11.5px;">${esc(m.rx)}</span></div>`:'';
+    return `<div class="msg" style="display:flex;align-items:flex-start;justify-content:space-between;gap:4px;padding:2px 0;border-bottom:1px solid rgba(51,69,85,.35);">
+      <div style="flex:1;">${chkHtml}<b>[${esc(m.t)}]</b> ${tag}${sndHtml}: ${esc(m.txt)}${trHtml}${rxHtml}</div>
+      <button type="button" style="margin:0;padding:0 5px;background:transparent;color:#94a3b8;font-size:15px;line-height:1.1;" onclick="openChatCtxMenu(event,${m.id})">⁞</button>
+    </div>`;
+  }).join('')+`<div style="height:22px;"></div>`||`<div style="color:#64748b;text-align:center;padding:20px 0;">${curPeer==='broadcast'?'Общий канал пуст':'Нет личных сообщений с этим узлом'}</div>`;
+  if(atBot)requestAnimationFrame(()=>{cb.scrollTop=cb.scrollHeight;});
+}
+
+function openChatCtxMenu(ev,msgId){
+  ev.stopPropagation();
+  const m=(window.lastState?.chat||[]).find(x=>x.id===msgId);if(!m)return;
+  const menu=document.getElementById('chat_ctx_menu');
+  const ems=['👍','👎','😂','🔥','❤','😮'];
+  const rowStyle='padding:5px 8px;cursor:pointer;border-radius:4px;display:flex;align-items:center;gap:7px;';
+  menu.innerHTML=`<div style="display:flex;gap:4px;justify-content:space-between;padding-bottom:6px;margin-bottom:5px;border-bottom:1px solid #334155;">`+
+    ems.map(e=>`<span style="cursor:pointer;font-size:16px;" onclick="sendChatReact(${msgId},'${e}')">${e}</span>`).join('')+
+    `<span style="cursor:pointer;font-size:14px;background:#334155;border-radius:4px;padding:1px 6px;" title="Другой эмодзи" onclick="const c=prompt('Введите эмодзи:');if(c)sendChatReact(${msgId},c);">+</span></div>`+
+    `<div style="${rowStyle}color:#94a3b8;font-size:11px;cursor:default;">🕒 ${m.dt||m.t}</div>`+
+    `<div style="${rowStyle}" onmouseover="this.style.background='#334155'" onmouseout="this.style.background=''" onclick="replyChatMsg(${msgId})">↩️ Ответить</div>`+
+    `<div style="${rowStyle}" onmouseover="this.style.background='#334155'" onmouseout="this.style.background=''" onclick="copyChatMsg(${msgId})">📋 Копировать</div>`+
+    `<div style="${rowStyle}" onmouseover="this.style.background='#334155'" onmouseout="this.style.background=''" onclick="translateChatMsg(${msgId})">🌐 Перевести</div>`+
+    `<div style="${rowStyle}" onmouseover="this.style.background='#334155'" onmouseout="this.style.background=''" onclick="enterChatSelectMode(${msgId})">☑️ Выбрать</div>`+
+    `<div style="${rowStyle}color:#f87171;" onmouseover="this.style.background='#334155'" onmouseout="this.style.background=''" onclick="delChatMsg(${msgId})">🗑 Удалить</div>`;
+  menu.style.left=Math.min(window.innerWidth-210,Math.max(10,ev.clientX-160))+'px';
+  menu.style.top=Math.min(window.innerHeight-240,Math.max(10,ev.clientY+6))+'px';
+  menu.style.display='block';
+}
+document.addEventListener('click',()=>{const m=document.getElementById('chat_ctx_menu');if(m)m.style.display='none';});
+function sendChatReact(id,em){
+  document.getElementById('chat_ctx_menu').style.display='none';
+  const to=document.getElementById('chat_to')?.value||'broadcast';
+  fetch('/api/chat_op?op=react&id='+id+'&to='+encodeURIComponent(to)+'&em='+encodeURIComponent(em)).then(()=>refreshState());
+}
+function replyChatMsg(id){
+  document.getElementById('chat_ctx_menu').style.display='none';
+  const m=(window.lastState?.chat||[]).find(x=>x.id===id);if(!m)return;
+  const inp=document.getElementById('chat_in');inp.value=`> ${m.s}: ${m.txt.slice(0,30)} | `;inp.focus();
+}
+function copyChatMsg(id){
+  document.getElementById('chat_ctx_menu').style.display='none';
+  const m=(window.lastState?.chat||[]).find(x=>x.id===id);if(!m)return;
+  const t=document.createElement('textarea');t.value=m.txt;document.body.appendChild(t);t.select();document.execCommand('copy');document.body.removeChild(t);
+}
+async function translateChatMsg(id){
+  document.getElementById('chat_ctx_menu').style.display='none';
+  const m=(window.lastState?.chat||[]).find(x=>x.id===id);if(!m)return;
+  const isRu=/[а-яА-ЯёЁ]/.test(m.txt),pair=isRu?'ru|en':'en|ru';
+  try{
+    const host='api.mymemory.'+'translated.net';
+    const u='https://'+host+'/get?q='+encodeURIComponent(m.txt)+'&langpair='+pair;
+    const r=await fetch(u);const j=await r.json();
+    if(j.responseData?.translatedText){window.chatTransCache[id]=j.responseData.translatedText;renderChatBox(window.lastState);}
+  }catch(e){}
+}
+function enterChatSelectMode(id){
+  document.getElementById('chat_ctx_menu').style.display='none';
+  window.chatSelMode=true;window.chatSelIds.add(id);
+  document.getElementById('chat_sel_bar').style.display='flex';
+  document.getElementById('chat_sel_cnt').innerText=window.chatSelIds.size;
+  renderChatBox(window.lastState);
+}
+function toggleChatSel(id,chk){
+  if(chk)window.chatSelIds.add(id);else window.chatSelIds.delete(id);
+  document.getElementById('chat_sel_cnt').innerText=window.chatSelIds.size;
+}
+function exitChatSelectMode(){
+  window.chatSelMode=false;window.chatSelIds.clear();
+  document.getElementById('chat_sel_bar').style.display='none';
+  if(window.lastState)renderChatBox(window.lastState);
+}
+function copySelectedChat(){
+  const txt=(window.lastState?.chat||[]).filter(m=>window.chatSelIds.has(m.id)).map(m=>`[${m.dt||m.t}] ${m.s}: ${m.txt}`).join('\n');
+  const t=document.createElement('textarea');t.value=txt;document.body.appendChild(t);t.select();document.execCommand('copy');document.body.removeChild(t);
+  exitChatSelectMode();
+}
+async function delSelectedChat(){
+  for(const id of window.chatSelIds)await fetch('/api/chat_op?op=del&id='+id);
+  exitChatSelectMode();refreshState();
+}
+function delChatMsg(id){
+  document.getElementById('chat_ctx_menu').style.display='none';
+  fetch('/api/chat_op?op=del&id='+id).then(()=>refreshState());
 }
 function toggleRelayLora(id,c){fetch('/api/node_cfg?id='+encodeURIComponent(id)+'&rel='+(c?'1':'0'));}
+
 window.niMapZoom=14;
 function renderNodeInfoBody(id){
   const n=(window.lastNodes||[]).find(x=>x.id===id);if(!n)return;
@@ -1559,53 +1961,48 @@ async function qNode(q){
   const ipSrc=n?(n.id+' '+n.lname+' '+n.note):'';
   const ipM=(n&&(n.via==='IP'||/\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(ipSrc)))?ipSrc.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/):null;
   if(ipM){
-    const host=ipM[0],base='http://'+host,slp=ms=>new Promise(r=>setTimeout(r,ms));
-    st.innerText=(q===6)?('Выгрузка соседей с '+host+'...'):('Прямой запрос '+host+'...');
+    const host=ipM[0],mn=Math.max(1,Math.min(99,parseInt(document.getElementById('ipAutoPollMin')?.value)||4));
+    st.innerText='ESP32 опрашивает '+host+'...';
     try{
-      const rndId=Math.floor(Math.random()*15000)+1000;
-      await fetch(base+'/api/v1/toradio',{method:'PUT',headers:{'Content-Type':'application/x-protobuf'},body:new Uint8Array([0x18,(rndId&127)|128,(rndId>>7)&127])});
-      const found=[],meta={myNum:0,fw:'',hw:0};let emptyCnt=0;
-      for(let k=0;k<60;k++){
-        const fr=await fetch(base+'/api/v1/fromradio?all=true');if(!fr.ok)throw new Error('HTTP '+fr.status);
-        const buf=new Uint8Array(await fr.arrayBuffer());
-        if(buf.byteLength===0){if(++emptyCnt>=2)break;await slp(150);continue;}
-        emptyCnt=0;found.push(...decodeFromRadioChunk(buf,meta));
-      }
-      const me=found.find(x=>meta.myNum&&x.num===meta.myNum)||found[0];
-      if(q===6){
-        const nb=found.filter(x=>x.num&&x.num!==meta.myNum);
-        window.lastIpNeighbors={ip:host,data:nb};
-        st.innerText='Получено соседей из памяти '+host+': '+nb.length;
-        document.getElementById('ni_nb_hdr').innerText='Соседи '+host+' ('+nb.length+'):';
-        const esc=v=>String(v||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
-        document.getElementById('ni_nb_list').innerHTML=nb.map(x=>{
-          const m=[];if(x.t!==null)m.push('T:'+x.t.toFixed(1)+'°C');if(x.h!==null)m.push('H:'+x.h.toFixed(0)+'%');if(x.p!==null)m.push('P:'+Math.round(x.p)+'мм');if(x.bat>=0)m.push(x.bat>100?'Сеть⚡':('АКБ:'+x.bat+'%'));
-          return `<div style="border-bottom:1px solid #1e293b;padding:2px 0;"><b>${esc(x.ln||x.sn||x.id)}</b> <span style="color:#94a3b8;">(${esc(x.id)})</span> ${m.length?('— <span style="color:#4ade80;">'+m.join(' | ')+'</span>'):''}</div>`;
-        }).join('')||'<div style="color:#94a3b8;">Список пуст</div>';
-        document.getElementById('ni_nb_box').style.display='block';
-        return;
-      }
-      if(!me){st.innerText='IP ответ: узел не вернул профиль';return;}
-      const hwMap={0:'UNSET',39:'DIY_V1',43:'HELTEC_V3',44:'HELTEC_WSL_V3',110:'HELTEC_V4',9:'RAK4631',4:'TBEAM'};
-      if(q===1)st.innerText='Профиль: '+(me.ln||host)+' | HW: '+(hwMap[me.hw||meta.hw]||('HW#'+(me.hw||meta.hw)))+(meta.fw?(' | FW: '+meta.fw):'')+' | ID: '+me.id;
-      else if(q===2)st.innerText=(me.lat&&Math.abs(me.lat)>0.1)?`Геолокация: ${Number(me.lat).toFixed(5)}, ${Number(me.lon).toFixed(5)}${me.alt?' ('+me.alt+' м)':''}`:'Геолокация: GPS-координаты не заданы';
-      else if(q===3)st.innerText=`Маршрут: IP ${host} | Прыжков: 0 (Прямой) | Узлов в памяти: ${found.length}`;
-      else if(q===4){
-        const env=[];if(me.l!==null)env.push('Свет:'+Math.round(me.l)+'лк');if(me.w!==null)env.push('Ветер:'+me.w.toFixed(1)+'м/с');if(me.gas!==null)env.push('Газ:'+me.gas.toFixed(1)+'МОм');if(me.iaq>=0)env.push('IAQ:'+me.iaq);
-        st.innerText='Окружение: '+(env.length?env.join(' | '):'расширенные датчики среды/газа/света не найдены');
-      }else{
-        const tel=[];if(me.t!==null)tel.push('T:'+me.t.toFixed(1)+'°C');if(me.h!==null)tel.push('H:'+me.h.toFixed(0)+'%');if(me.p!==null)tel.push('P:'+Math.round(me.p)+'мм');
-        if(me.bat>100)tel.push('B:Сеть⚡');else if(me.bat>=0)tel.push('B:'+me.bat+'%'+(me.bv>0.1?' ('+me.bv.toFixed(2)+'V)':''));
-        st.innerText='Телеметрия (АКБ): '+(tel.length?tel.join(' | '):'свежих данных нет');
-      }
-      if(me.lat&&Math.abs(me.lat)>0.1&&n){n.lat=me.lat;n.lon=me.lon;n.alt=me.alt||0;drawNodeMiniMap(n);}
-      const upd={id:n.id,sn:n.name||me.sn,ln:n.alias||n.lname||me.ln,rl:n.rl||me.rl||6,via:'IP',live:1,lat:me.lat||n.lat||0,lon:me.lon||n.lon||0,bat:me.bat>=0?me.bat:n.bat,bv:me.bv>0.1?me.bv:n.bv,t:me.t,h:me.h,p:me.p};
-      await fetch('/api/nodedb_import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([upd])});
+      const r=await fetch('/api/ext_poll?ip='+encodeURIComponent(host)+'&min='+mn+'&q='+q);
+      const d=await r.json();
+      if(!d.ok){st.innerText='Ошибка ESP32 ('+host+'): '+(d.err||'нет ответа');return;}
+      if(q===1)st.innerText='Профиль: '+d.ln+' ('+d.sn+') | ID: '+d.id+' | MAC: '+(d.mac||'--');
+      else if(q===2)st.innerText='Геолокация: '+(n.lat||0)+', '+(n.lon||0);
+      else if(q===3)st.innerText='Маршрут: ESP32 -> IP '+host+' (Прямой, 0 прыжков)';
+      else if(q===4)st.innerText='Окружение: '+(d.env||d.th||'нет доп. датчиков среды');
+      else if(q===6){st.innerText='Соседи: база узлов обновлена с '+host;}
+      else st.innerText='Телеметрия: '+d.th;
       refreshState();
-    }catch(e){st.innerText='Ошибка IP ('+host+'): '+(e.message||'нет ответа');}
+    }catch(e){st.innerText='Ошибка связи с ESP32: '+(e.message||e);}
     return;
   }
-  st.innerText='Запрос отправлен в эфир, ждём ответ...';fetch('/api/node_query?id='+encodeURIComponent(window.curInfoId)+'&q='+q);
+  const qNames={1:'Профиль/Ключ',2:'Геолокация',3:'Маршрут',4:'Окружение',5:'Телеметрия',6:'Соседи'};
+  const qTitle=qNames[q]||'Запрос';
+  st.style.color='#38bdf8';
+  st.innerText='⏳ '+qTitle+': запрос отправлен в эфир LoRa, ждём отклик...';
+  const targetId=window.curInfoId;
+  const curN=(window.lastNodes||[]).find(x=>x.id===targetId);
+  const prevAgo=curN?Number(curN.ago):-1;
+  const startMs=Date.now();
+  fetch('/api/node_query?id='+encodeURIComponent(targetId)+'&q='+q);
+  if(window.nodeQueryTimer)clearInterval(window.nodeQueryTimer);
+  window.nodeQueryTimer=setInterval(()=>{
+    const el=document.getElementById('ni_q_st');
+    const modalOpen=(document.getElementById('nodeInfoModal')?.style.display==='flex');
+    if(!el||!modalOpen||window.curInfoId!==targetId){clearInterval(window.nodeQueryTimer);return;}
+    const n=(window.lastNodes||[]).find(x=>x.id===targetId);
+    const elapsed=Math.round((Date.now()-startMs)/1000);
+    if(n && Number(n.ago) < 6 && (prevAgo < 0 || Number(n.ago) < prevAgo || elapsed >= 3)){
+      el.style.color='#4ade80';
+      el.innerText='✅ '+qTitle+': отработано по LoRa (RSSI: '+n.rssi+' dBm, SNR: '+n.snr+')';
+      clearInterval(window.nodeQueryTimer);
+    } else if(elapsed >= 30){
+      el.style.color='#f59e0b';
+      el.innerText='⏱ '+qTitle+': ушло в эфир LoRa (нет ответа за 30с)';
+      clearInterval(window.nodeQueryTimer);
+    }
+  }, 1500);
 }
 
 function setUiLang(v){fetch('/api/lang?v='+v).then(()=>location.reload());}
@@ -1676,19 +2073,78 @@ function fsUpdateBtns(){const cnt=fsGetSel().length;document.querySelectorAll('.
 function fsToggleAll(c){document.querySelectorAll('.fs-cb').forEach(x=>x.checked=c);fsUpdateBtns();}
 function loadFsList(){
   const drv=document.getElementById('fs_drv').value;
-  fetch('/api/fs_list?drv='+drv+'&dir='+encodeURIComponent(window.fsCurDir)).then(r=>r.json()).then(d=>{
-    document.getElementById('fs_stats').innerText=`SRAM: ${(d.sram/1024).toFixed(1)} КБ | PSRAM: ${(d.psram/1024).toFixed(1)} КБ | LittleFS: ${(d.lfsUsed/1024).toFixed(1)}/${(d.lfsTot/1024).toFixed(0)} КБ | SD: ${d.sdOk?(d.sdUsed+'/'+d.sdTot+' КБ'):'нет'}`;
+  fetch('/api/fs_list?drv='+drv+'&dir='+encodeURIComponent(window.fsCurDir),{cache:'no-store'}).then(r=>r.json()).then(d=>{
+    const srTot=((d.sramTot||327680)/1024),srFree=((d.sram||0)/1024),srUsed=Math.max(0,srTot-srFree);
+    const psTot=((d.psramTot||0)/1024),psFree=((d.psram||0)/1024),psUsed=Math.max(0,psTot-psFree);
+    const lfTot=((d.lfsTot||0)/1024),lfUsed=((d.lfsUsed||0)/1024);
+    const sdTotM=((d.sdTot||0)/1024),sdUsedM=((d.sdUsed||0)/1024);
+    document.getElementById('fs_stats').innerText=`SRAM: ${srFree.toFixed(1)} КБ свободно | PSRAM: ${psTot>0?(psFree.toFixed(1)+' КБ'):'0.0 КБ'} | LittleFS: ${lfUsed.toFixed(1)}/${lfTot.toFixed(0)} КБ | SD: ${d.sdOk?(sdUsedM.toFixed(1)+'/'+sdTotM.toFixed(1)+' МБ'):'нет'}`;
+    const svgSram=`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#38bdf8" stroke-width="1.3"><rect x="4" y="4" width="8" height="8" rx="1"/><rect x="6" y="6" width="4" height="4" fill="#38bdf8"/><path d="M6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3"/></svg>`;
+    const svgPsram=`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#38bdf8" stroke-width="1.3"><rect x="3" y="2" width="10" height="12" rx="1"/><path d="M1 4h2M1 8h2M1 12h2M13 4h2M13 8h2M13 12h2M5 5h6M5 8h6"/></svg>`;
+    const svgLfs=`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#38bdf8" stroke-width="1.3"><path d="M2 4a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4z"/><path d="M5 9h6"/></svg>`;
+    const svgSd=`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#38bdf8" stroke-width="1.3"><path d="M4 2h5l3 3v9H4v-3l1-1V7L4 6V2z"/><path d="M6 4v2M8 4v2M10 5v1"/></svg>`;
+    const mkWinDrive=(ico,label,subTxt,used,tot,ok)=>{
+      const titleHtml=`<span style="display:inline-flex;align-items:center;gap:5px;font-weight:700;">${ico}<span>${label}</span></span>`;
+      if(!ok||tot<=0){
+        return `<div class="win-drv" style="opacity:0.65;"><div class="win-drv-top">${titleHtml}<span style="color:#94a3b8;">${subTxt}</span></div><div class="win-bar-track" style="background:#334155;"><span class="win-bar-pct" style="color:#cbd5e1;">--</span></div></div>`;
+      }
+      const pct=Math.min(100,Math.max(0,Math.round((used/tot)*100)));
+      const fillCol=(pct>=88)?'#ef4444':'#0284c7';
+      return `<div class="win-drv"><div class="win-drv-top">${titleHtml}<span>${subTxt}</span></div><div class="win-bar-track"><div class="win-bar-fill" style="width:${pct}%;background:${fillCol};"></div><span class="win-bar-pct">${pct}%</span></div></div>`;
+    };
+    const bBox=document.getElementById('fs_bars');
+    if(bBox)bBox.innerHTML=
+      mkWinDrive(svgSram,'SRAM',`${srUsed.toFixed(1)}/${srTot.toFixed(0)} КБ`,srUsed,srTot,true)+
+      mkWinDrive(svgPsram,'PSRAM',psTot>0?`${psUsed.toFixed(1)}/${psTot.toFixed(0)} КБ`:'0.0 КБ',psUsed,psTot,psTot>0)+
+      mkWinDrive(svgLfs,'LittleFS',`${lfUsed.toFixed(1)}/${lfTot.toFixed(0)} КБ`,lfUsed,lfTot,!!d.lfsOk)+
+      mkWinDrive(svgSd,'microSD',d.sdOk?`${sdUsedM.toFixed(1)}/${sdTotM.toFixed(1)} МБ`:'нет',sdUsedM,sdTotM,!!d.sdOk);
+
     const arr=(d.items||[]).sort((a,b)=>(b.d-a.d)||a.n.localeCompare(b.n));window.fsItems=arr;
     document.getElementById('fs_tbl').innerHTML=arr.map(f=>{
       const fp=fsJoin(window.fsCurDir,f.n);
       const nm=f.d?`<span style="cursor:pointer;color:#fbbf24;font-weight:700;" onclick="fsCd('${fp}')">📁 ${f.n}</span>`:`<span>📄 ${f.n}</span>`;
+      const aStr=f.a||'RW';
+      const aTip=(aStr.includes('S')?'[S] Системный файл | ':'')+(aStr.includes('RW')?'[RW] Чтение и запись':'[R] Только чтение')+(aStr.includes('H')?' | [H] Скрытый':'');
+      const attrHtml=`<span title="${aTip}" style="font-family:monospace;font-size:11px;padding:1px 5px;border-radius:4px;background:${f.sys?'rgba(245,158,11,0.18)':'#1e293b'};color:${f.sys?'#fbbf24':'#7dd3fc'};border:1px solid ${f.sys?'#d97706':'#334155'};">${aStr}</span>`;
       const act=f.d?`<button class="sec" style="margin:0;padding:2px 7px;" onclick="fsCd('${fp}')">Открыть</button>`:`<button class="sec" style="margin:0;padding:2px 7px;" onclick="viewFs('${fp}')">Просмотр</button>`;
-      return `<tr><td><input type="checkbox" class="fs-cb" data-name="${f.n}" onchange="fsUpdateBtns()"></td><td>${nm}</td><td>${f.d?'Папка':'Файл'}</td><td>${f.d?'-':f.s+' Б'}</td><td>${act}</td></tr>`;
-    }).join('')||'<tr><td colspan="5">Папка пуста</td></tr>';
+      return `<tr><td><input type="checkbox" class="fs-cb" data-name="${f.n}" onchange="fsUpdateBtns()"></td><td>${nm}</td><td>${f.d?'Папка':'Файл'}</td><td>${attrHtml}</td><td>${f.d?'-':f.s+' Б'}</td><td>${act}</td></tr>`;
+    }).join('')||'<tr><td colspan="6">Папка пуста</td></tr>';
     fsUpdateBtns();
   });
 }
-function viewFs(fp){const drv=document.getElementById('fs_drv').value;fetch('/api/fs_get?drv='+drv+'&f='+encodeURIComponent(fp)).then(r=>r.text()).then(t=>{const v=document.getElementById('fs_view');v.style.display='block';v.innerText=t;});}
+
+function repostDtnLine(drv,fp,lineIdx,targetCh){
+  fetch(`/api/spool_repost?drv=${drv}&f=${encodeURIComponent(fp)}&idx=${lineIdx}&ch=${targetCh}`)
+    .then(r=>r.text()).then(res=>{alert(res);viewFs(fp);refreshState();});
+}
+function viewFs(fp){
+  const drv=document.getElementById('fs_drv').value;
+  fetch('/api/fs_get?drv='+drv+'&f='+encodeURIComponent(fp)).then(r=>r.text()).then(t=>{
+    const v=document.getElementById('fs_view');v.style.display='block';
+    if(fp.endsWith('.jsonl')){
+      const esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
+      const lines=t.split('\n').filter(x=>x.trim().startsWith('{'));
+      v.innerHTML=`<div style="margin-bottom:6px;color:#38bdf8;font-family:sans-serif;"><b>Архив переписки (${fp}): ${lines.length} записей</b></div>`+
+        lines.map((ln,idx)=>{
+          try{
+            const o=JSON.parse(ln);
+            const dt=o.ts>1700000000?new Date(o.ts*1000).toLocaleString('ru-RU'):'--';
+            const stBadge=`<span style="font-size:10px;color:#94a3b8;">[LoRa:${o.sl?'✔':'⏳'} MQ1:${o.s1?'✔':'⏳'} MQ2:${o.s2?'✔':'⏳'} MQ3:${o.s3?'✔':'⏳'}${o.rep?' ↻'+o.rep:''}]</span>`;
+            return `<div style="border-bottom:1px solid #1e293b;padding:5px 0;font-family:sans-serif;font-size:12px;">
+              <div><b style="color:#7dd3fc;">[${dt}]</b> <span style="color:#fbbf24;">(${esc(o.src)})</span> <b>${esc(o.from)} → ${esc(o.to)}:</b> ${esc(o.txt)}</div>
+              <div style="display:flex;gap:4px;align-items:center;margin-top:3px;flex-wrap:wrap;">${stBadge}
+                <button type="button" class="ok" style="margin:0 0 0 auto;padding:2px 6px;font-size:10.5px;" onclick="repostDtnLine('${drv}','${fp}',${idx},'lora')">📡 В LoRa</button>
+                <button type="button" class="sec" style="margin:0;padding:2px 6px;font-size:10.5px;" onclick="repostDtnLine('${drv}','${fp}',${idx},'mq1')">🌐 MQ1</button>
+                <button type="button" class="sec" style="margin:0;padding:2px 6px;font-size:10.5px;" onclick="repostDtnLine('${drv}','${fp}',${idx},'mq2')">🌐 MQ2</button>
+                <button type="button" class="sec" style="margin:0;padding:2px 6px;font-size:10.5px;" onclick="repostDtnLine('${drv}','${fp}',${idx},'mq3')">🌐 MQ3</button>
+              </div></div>`;
+          }catch(e){return `<div>${esc(ln)}</div>`;}
+        }).join('');
+      return;
+    }
+    v.innerText=t;
+  });
+}
 function fsMkdir(){const nm=prompt('Имя новой папки:');if(!nm)return;const drv=document.getElementById('fs_drv').value;fetch('/api/fs_op?op=mkdir&drv='+drv+'&p='+encodeURIComponent(fsJoin(window.fsCurDir,nm))).then(()=>loadFsList());}
 function fsRenameSel(){const s=fsGetSel();if(!s.length)return;const nn=prompt('Новое имя для '+s[0]+':',s[0]);if(!nn||nn===s[0])return;const drv=document.getElementById('fs_drv').value;fetch('/api/fs_op?op=ren&drv='+drv+'&p='+encodeURIComponent(fsJoin(window.fsCurDir,s[0]))+'&dst='+encodeURIComponent(fsJoin(window.fsCurDir,nn))).then(()=>loadFsList());}
 async function fsCopyMove(mv){
@@ -1704,7 +2160,15 @@ function fsPropsSel(){
   alert(`Свойства объекта:\nИмя: ${it.n}\nПуть: ${fp}\nДиск: ${document.getElementById('fs_drv').value.toUpperCase()}\nТип: ${it.d?'Папка':'Файл'}\nРазмер: ${it.s} Б (${(it.s/1024).toFixed(2)} КБ)\nИзменён: ${dt}`);
 }
 function fsDownloadSel(){const drv=document.getElementById('fs_drv').value;fsGetSel().forEach(n=>{const a=document.createElement('a');a.href='/api/fs_get?drv='+drv+'&f='+encodeURIComponent(fsJoin(window.fsCurDir,n));a.download=n;a.click();});}
-async function fsDelSel(){const s=fsGetSel();if(!s.length||!confirm('Удалить выбранные ('+s.length+')?'))return;const drv=document.getElementById('fs_drv').value;for(const n of s){await fetch('/api/fs_op?op=del&drv='+drv+'&p='+encodeURIComponent(fsJoin(window.fsCurDir,n)));}loadFsList();}
+async function fsDelSel(){
+  const s=fsGetSel();if(!s.length)return;
+  const hasSys=s.some(n=>(window.fsItems.find(x=>x.n===n)?.sys));
+  const msg=hasSys?'⚠️ ВНИМАНИЕ: выбраны СИСТЕМНЫЕ файлы [S] ('+s.join(', ')+')! Удалить их?':'Удалить выбранные ('+s.length+')?';
+  if(!confirm(msg))return;
+  const drv=document.getElementById('fs_drv').value;
+  for(const n of s){await fetch('/api/fs_op?op=del&drv='+drv+'&p='+encodeURIComponent(fsJoin(window.fsCurDir,n)));}
+  loadFsList();
+}
 async function uploadFsFile(){const inp=document.getElementById('fs_up_file');if(!inp.files.length)return;const drv=document.getElementById('fs_drv').value;for(const f of inp.files){const fd=new FormData();fd.append('file',f,f.name);await fetch('/api/fs_upload?drv='+drv+'&dir='+encodeURIComponent(window.fsCurDir),{method:'POST',body:fd});}inp.value='';loadFsList();}
 function openRadarModal(){document.getElementById('radarModal').style.display='flex';renderRadar();}
 function renderRadar(){
@@ -1809,8 +2273,8 @@ function drawLiveMapPreview(s){
   const ctx=cv.getContext('2d');
   const lat=parseFloat(document.getElementById('fixedLat').value)||(s&&Math.abs(s.lat)>0.1?s.lat:55.1711);
   const lon=parseFloat(document.getElementById('fixedLon').value)||(s&&Math.abs(s.lon)>0.1?s.lon:59.6508);
-  const scM=(s&&s.mapSc>30)?s.mapSc:500;
-  const z=parseInt(document.getElementById('mapSnapZoom')?.value)||Math.max(11,Math.min(18,Math.round(Math.log2(156543.03*Math.cos(lat*Math.PI/180)*72/scM))));
+  const scM=(s&&s.mapSc>30)?s.mapSc:200;
+  const z=(s&&s.mapZm>0)?s.mapZm:Math.max(11,Math.min(18,Math.round(Math.log2(156543.03*Math.cos(lat*Math.PI/180)*72/scM))));
   const n=Math.pow(2,z),latR=lat*Math.PI/180,fx=(lon+180)/360*n,fy=(1-Math.log(Math.tan(latR)+1/Math.cos(latR))/Math.PI)/2*n;
   const xt=Math.floor(fx),yt=Math.floor(fy),u=`${z}/${xt}/${yt}/${w}x${h}`;
   const paint=(tiles)=>{
@@ -2185,20 +2649,24 @@ function fillExtForm(r){
 
 async function commitPendingExtRec(silent){
   if(!window.pendingExtRec)return;
-  if(!silent){
-    saveExtSensCfg();
-    const mn=Math.max(1,Math.min(99,parseInt(document.getElementById('ipAutoPollMin')?.value)||4));
-    const newLn=document.getElementById('esm_ln')?.value.trim()||window.pendingExtRec.ln;
-    window.pendingExtRec.ln=newLn;
-    window.pendingExtRec.sn=document.getElementById('esm_sn')?.value.trim().slice(0,4)||window.pendingExtRec.sn;
-    window.pendingExtRec.rl=parseInt(document.getElementById('esm_rl')?.value)||6;
-    window.pendingExtRec.nt=mn+'м';
-  }
+  const mn=Math.max(1,Math.min(99,parseInt(document.getElementById('ipAutoPollMin')?.value)||4));
+  const newLn=document.getElementById('esm_ln')?.value.trim()||window.pendingExtRec.ln;
+  const newSn=document.getElementById('esm_sn')?.value.trim().slice(0,4)||window.pendingExtRec.sn;
+  const newRl=parseInt(document.getElementById('esm_rl')?.value)||6;
+  window.pendingExtRec.ln=newLn;window.pendingExtRec.al=newLn;window.pendingExtRec.sn=newSn;window.pendingExtRec.rl=newRl;window.pendingExtRec.nt=mn+'м';
   const b=document.getElementById('btn_commit_ext');if(b){b.disabled=true;b.innerText='⏳ Сохраняю...';}
-  const r=await fetch('/api/nodedb_import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([window.pendingExtRec])});
-  if(r.ok){if(b){b.disabled=false;b.innerText='➕ Добавить / обновить';}await refreshState();if(!silent)document.getElementById('extSensModal').style.display='none';}
-  else if(b){b.disabled=false;b.innerText='Ошибка: '+r.status;}
+  const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),4000);
+  try{
+    await fetch('/api/nodedb_import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([window.pendingExtRec]),signal:ac.signal});
+    await fetch('/api/node_cfg?id='+encodeURIComponent(window.pendingExtRec.id)+'&sn='+encodeURIComponent(newSn)+'&alias='+encodeURIComponent(newLn)+'&note='+encodeURIComponent(mn+'м')+'&rl='+newRl,{signal:ac.signal});
+  }catch(e){}
+  clearTimeout(tm);
+  if(b){b.disabled=false;b.innerText='➕ Добавить / обновить';}
+  if(!silent)document.getElementById('extSensModal').style.display='none';
+  refreshState();
 }
+
+
 async function pollExtSensorsNow(showUi){
   saveExtSensCfg();
   const rawVal=document.getElementById('ext_target')?.value.trim()||'';
@@ -2318,11 +2786,11 @@ function initSysLedsGrid(){
 function initExtI2cSlots(){
   const b=document.getElementById('ext_i2c_slots');if(!b)return;
   b.innerHTML=[0,1,2,3].map(i=>`<div style="display:grid;grid-template-columns:1.25fr 1fr 0.9fr auto auto;gap:3px;align-items:center;margin-top:3px;">
-    <select id="esm_${i}" onchange="if(this.value!='0')document.getElementById('ess_${i}').checked=true;else document.getElementById('ess_${i}').checked=false;saveAll(true);" style="padding:3px 2px;font-size:11.5px;"><option value="0">#${i+1}: Выкл</option><option value="1">SHT31 (0x44)</option><option value="2">SHT31 (0x45)</option><option value="3">SHT40/45 (0x44)</option><option value="4">BME280 (0x76)</option><option value="5">BME280 (0x77)</option></select>
-    <input type="text" id="esa_${i}" maxlength="15" placeholder="Алиас (Улица/Масло)" onchange="saveAll(true)" style="padding:3px 5px;font-size:11.5px;">
-    <select id="esz_${i}" onchange="saveAll(true)" style="padding:3px 2px;font-size:11px;"><option value="0">Без метки</option><option value="1">(дом)</option><option value="2" selected>(улица)</option><option value="3">(внутри)</option><option value="4">(снаружи)</option><option value="5">(авто)</option></select>
-    <label class="chk" style="margin:0;font-size:11px;" title="Выводить отдельным слайдом на экран"><input type="checkbox" id="ess_${i}" onchange="saveAll(true)" style="width:14px;height:14px;margin-right:2px;">Экр</label>
-    <label class="chk" style="margin:0;font-size:11px;" title="Транслировать в радиоэфир LoRa / MQTT"><input type="checkbox" id="esl_${i}" onchange="saveAll(true)" style="width:14px;height:14px;margin-right:2px;">LoRa</label>
+    <select id="esm_${i}" onchange="if(this.value!='0')document.getElementById('ess_${i}').checked=true;else document.getElementById('ess_${i}').checked=false;" style="padding:3px 2px;font-size:11.5px;"><option value="0">#${i+1}: Выкл</option><option value="1">SHT31 (0x44)</option><option value="2">SHT31 (0x45)</option><option value="3">SHT40/45 (0x44)</option><option value="4">BME280 (0x76)</option><option value="5">BME280 (0x77)</option></select>
+    <input type="text" id="esa_${i}" maxlength="15" placeholder="Алиас (Улица/Масло)" style="padding:3px 5px;font-size:11.5px;">
+    <select id="esz_${i}" style="padding:3px 2px;font-size:11px;"><option value="0">Без метки</option><option value="1">(дом)</option><option value="2" selected>(улица)</option><option value="3">(внутри)</option><option value="4">(снаружи)</option><option value="5">(авто)</option></select>
+    <label class="chk" style="margin:0;font-size:11px;" title="Выводить отдельным слайдом на экран"><input type="checkbox" id="ess_${i}" style="width:14px;height:14px;margin-right:2px;">Экр</label>
+    <label class="chk" style="margin:0;font-size:11px;" title="Транслировать в радиоэфир LoRa / MQTT"><input type="checkbox" id="esl_${i}" style="width:14px;height:14px;margin-right:2px;">LoRa</label>
   </div>`).join('');
 }
 
@@ -2331,7 +2799,15 @@ loadExtSensCfg();initExtI2cSlots();initSysLedsGrid();initCarUi();finishCarUi();i
 </script></body></html>
 )rawliteral";
 String jsonEsc(const String &s) {
-  String out = s; out.replace("\\", "\\\\"); out.replace("\"", "\\\""); out.replace("\r", ""); out.replace("\n", "\\n"); return out;
+  String out = ""; out.reserve(s.length() + 8);
+  for (size_t i = 0; i < s.length(); i++) {
+    uint8_t c = (uint8_t)s[i];
+    if (c == '\\') out += "\\\\";
+    else if (c == '"') out += "\\\"";
+    else if (c == '\n') out += "\\n";
+    else if (c >= 0x20) out += (char)c;
+  }
+  return out;
 }
 
 String lookupArpMac(const String &ipStr) {
@@ -2370,34 +2846,40 @@ String runSingleIpSensorPoll(String ip, int minV, bool fullProbe, bool applyToDb
   String detPath = fullProbe ? "" : String(cached->ipEndpoint);
   String sn = "", ln = "", nId = ip;
   float tV = NAN, hV = NAN, pV = NAN, lV = NAN, wV = NAN, bvV = 0.0f;
-  int batV = -1; uint8_t hwM = 0;
+  int batV = -1, co2V = -1, pm25V = -1; uint8_t hwM = 0;
+  uint32_t savedNum = (!fullProbe && cached != nullptr) ? cached->ipNodeNum : 0;
   if (detType == 0 || detType == 1) {
     uint16_t rndCfg = (uint16_t)random(1000, 16000);
-    uint8_t reqB[3] = { 0x18, (uint8_t)((rndCfg & 0x7F) | 0x80), (uint8_t)((rndCfg >> 7) & 0x7F) };
     int putCode = -1;
-    if (http.begin("http://" + ip + "/api/v1/toradio")) {
-      http.addHeader("Content-Type", "application/x-protobuf");
-      putCode = http.PUT(reqB, 3); http.end();
-      pLog += "[" + String(millis() - stMs) + "ms] PUT toradio -> HTTP " + String(putCode) + "\n";
+    if (savedNum == 0) {
+      uint8_t reqB[3] = { 0x18, (uint8_t)((rndCfg & 0x7F) | 0x80), (uint8_t)((rndCfg >> 7) & 0x7F) };
+      if (http.begin("http://" + ip + "/api/v1/toradio")) {
+        http.addHeader("Content-Type", "application/x-protobuf");
+        putCode = http.PUT(reqB, 3); http.end();
+        pLog += "[" + String(millis() - stMs) + "ms] PUT toradio (want_config) -> HTTP " + String(putCode) + "\n";
+      }
+    } else {
+      putCode = 200;
     }
     if (putCode > 0 && putCode < 400) {
+      if (savedNum == 0) delay(350);
       detType = 1; detEng = "Meshtastic Protobuf"; detPath = "/api/v1/fromradio";
-      delay(180);
-      uint32_t myNum = 0; bool cfgDone = false; int emptyWait = 0; std::vector<uint8_t> buf(16384);
+      uint32_t myNum = savedNum; bool cfgDone = (savedNum != 0); int emptyWait = 0; std::vector<uint8_t> buf(16384);
+      HTTPClient httpGet; httpGet.setConnectTimeout(2200); httpGet.setTimeout(3000);
       auto drainMesh = [&](int maxSteps) {
         for (int step = 0; step < maxSteps; step++) {
-          if (!http.begin("http://" + ip + "/api/v1/fromradio?all=true")) break;
-          int code = http.GET();
-          if (code != 200) { http.end(); break; }
-          int totSz = http.getSize();
-          WiFiClient *st = http.getStreamPtr();
+          if (!httpGet.begin("http://" + ip + "/api/v1/fromradio?all=true")) break;
+          int code = httpGet.GET();
+          if (code != 200) { httpGet.end(); break; }
+          int totSz = httpGet.getSize();
+          WiFiClient *st = httpGet.getStreamPtr();
           size_t rLen = 0; unsigned long lastRx = millis();
-          while ((totSz > 0 ? (int)rLen < totSz : (http.connected() || st->available())) && rLen < buf.size()) {
+          while ((totSz > 0 ? (int)rLen < totSz : (httpGet.connected() || st->available())) && rLen < buf.size()) {
             int av = st->available();
             if (av > 0) { rLen += st->readBytes(buf.data() + rLen, min((size_t)av, buf.size() - rLen)); lastRx = millis(); }
             else { if (millis() - lastRx > 1500UL) break; delay(4); }
           }
-          http.end();
+          httpGet.end();
           if (rLen == 0) {
             if (cfgDone) break;
             if (++emptyWait >= 18) break;
@@ -2422,7 +2904,7 @@ String runSingleIpSensorPoll(String ip, int minV, bool fullProbe, bool applyToDb
                     uint32_t sl = pbReadVarint(buf.data(), endSub, i); size_t eS = min(endSub, i + (size_t)sl);
                     if (sf == 2 && fullProbe) { while (i < eS) { uint32_t ut = pbReadVarint(buf.data(), eS, i), uf = ut >> 3, uw = ut & 7; if (uw == 2) { uint32_t ul = pbReadVarint(buf.data(), eS, i); size_t eU = min(eS, i + (size_t)ul); if (uf == 2) while (i < eU) nLn += (char)buf[i++]; else if (uf == 3) while (i < eU) nSn += (char)buf[i++]; else i = eU; } else if (uw == 0) { uint32_t uv = pbReadVarint(buf.data(), eS, i); if (uf == 5) hwM = (uint8_t)uv; } else if (uw == 5) i += 4; else break; } }
                     else if (sf == 6) { while (i < eS) { uint32_t dt = pbReadVarint(buf.data(), eS, i), df = dt >> 3, dw = dt & 7; if (dw == 0 && df == 1) nBat = (int)pbReadVarint(buf.data(), eS, i); else if (dw == 5 && df == 2) nBv = rdF(i); else if (dw == 0) pbReadVarint(buf.data(), eS, i); else if (dw == 5) i += 4; else i = eS; } }
-                    else if (sf == 7) { while (i < eS) { uint32_t et = pbReadVarint(buf.data(), eS, i), ef = et >> 3, ew = et & 7; if (ew == 5) { float fv = rdF(i); if (ef == 1) nT = fv; else if (ef == 2) nH = fv; else if (ef == 3) nP = fv * 0.750062f; else if (ef == 11) lV = fv; else if (ef == 12) wV = fv; } else if (ew == 0) pbReadVarint(buf.data(), eS, i); else i = eS; } }
+                    else if (sf == 7) { while (i < eS) { uint32_t et = pbReadVarint(buf.data(), eS, i), ef = et >> 3, ew = et & 7; if (ew == 5) { float fv = rdF(i); if (ef == 1) nT = fv; else if (ef == 2) nH = fv; else if (ef == 3) nP = (fv > 300.0f) ? (fv * 0.750062f) : fv; else if (ef == 11) lV = fv; else if (ef == 12) wV = fv; } else if (ew == 0) pbReadVarint(buf.data(), eS, i); else if (ew == 2) i += pbReadVarint(buf.data(), eS, i); else i = eS; } }
                     else i = eS;
                   } else if (sw == 5) i += 4; else break;
                 }
@@ -2443,6 +2925,7 @@ String runSingleIpSensorPoll(String ip, int minV, bool fullProbe, bool applyToDb
                           uint32_t tt = pbReadVarint(buf.data(), eP, i), tf = tt >> 3, tw = tt & 7;
                           if (tw == 2 && tf == 2) { uint32_t sl = pbReadVarint(buf.data(), eP, i); size_t eS = min(eP, i + (size_t)sl); while (i < eS) { uint32_t xt = pbReadVarint(buf.data(), eS, i), xw = xt & 7; if (xw == 0 && (xt >> 3) == 1) batV = (int)pbReadVarint(buf.data(), eS, i); else if (xw == 5 && (xt >> 3) == 2) bvV = rdF(i); else if (xw == 0) pbReadVarint(buf.data(), eS, i); else if (xw == 5) i += 4; else i = eS; } }
                           else if (tw == 2 && tf == 3) { uint32_t sl = pbReadVarint(buf.data(), eP, i); size_t eS = min(eP, i + (size_t)sl); while (i < eS) { uint32_t xt = pbReadVarint(buf.data(), eS, i), xf = xt >> 3, xw = xt & 7; if (xw == 5) { float fv = rdF(i); if (xf == 1) tV = fv; else if (xf == 2) hV = fv; else if (xf == 3) pV = fv * 0.750062f; else if (xf == 11) lV = fv; else if (xf == 12) wV = fv; } else if (xw == 0) pbReadVarint(buf.data(), eS, i); else i = eS; } }
+                          else if (tw == 2 && tf == 4) { uint32_t sl = pbReadVarint(buf.data(), eP, i); size_t eS = min(eP, i + (size_t)sl); while (i < eS) { uint32_t xt = pbReadVarint(buf.data(), eS, i), xf = xt >> 3, xw = xt & 7; if (xw == 0) { uint32_t iv = pbReadVarint(buf.data(), eS, i); if (xf == 2) pm25V = (int)iv; else if (xf == 10) co2V = (int)iv; } else if (xw == 5) i += 4; else i = eS; } }
                           else if (tw == 0) pbReadVarint(buf.data(), eP, i); else if (tw == 5) i += 4; else i = eP;
                         }
                       } else if (dw == 0) pbReadVarint(buf.data(), eD, i); else if (dw == 5) i += 4; else if (dw == 2) i += pbReadVarint(buf.data(), eD, i); else break;
@@ -2455,10 +2938,41 @@ String runSingleIpSensorPoll(String ip, int minV, bool fullProbe, bool applyToDb
           pLog += "[" + String(millis() - stMs) + "ms] шаг " + String(step + 1) + ": " + String(rLen) + "B eot=" + String(cfgDone ? 1 : 0) + "\n";
         }
       };
-      drainMesh(650);
-      if (myNum != 0) { char idB[16]; snprintf(idB, sizeof(idB), "!%08x", myNum); nId = String(idB); }
+      if (savedNum == 0) drainMesh(650);
+      if (myNum != 0) {
+        char idB[16]; snprintf(idB, sizeof(idB), "!%08x", myNum); nId = String(idB);
+        if (isnan(tV) && isnan(hV) && isnan(pV)) {
+          auto sendTelReq = [&](uint8_t subTag) {
+            uint32_t reqId = (uint32_t)random(100000, 99999999);
+            uint8_t pkt[48]; int pp = 0;
+            pkt[pp++] = 0x15; memcpy(&pkt[pp], &myNum, 4); pp += 4;
+            uint8_t dat[16]; int dp = 0;
+            dat[dp++] = 0x08; dat[dp++] = 67;
+            dat[dp++] = 0x12; dat[dp++] = 2; dat[dp++] = subTag; dat[dp++] = 0x00;
+            dat[dp++] = 0x18; dat[dp++] = 0x01;
+            pkt[pp++] = 0x22; pkt[pp++] = dp; memcpy(&pkt[pp], dat, dp); pp += dp;
+            pkt[pp++] = 0x35; memcpy(&pkt[pp], &reqId, 4); pp += 4;
+            uint8_t toR[56]; int tp = 0;
+            toR[tp++] = 0x0A; toR[tp++] = pp; memcpy(&toR[tp], pkt, pp); tp += pp;
+            if (http.begin("http://" + ip + "/api/v1/toradio")) {
+              http.addHeader("Content-Type", "application/x-protobuf");
+              int tc = http.PUT(toR, tp); http.end();
+              pLog += "[" + String(millis() - stMs) + "ms] PUT toradio (to=" + nId + " port=67 tag=0x" + String(subTag, HEX) + ") -> HTTP " + String(tc) + "\n";
+            }
+          };
+          sendTelReq(0x1A);
+          for (int wTry = 0; wTry < 4; wTry++) {
+            delay(450);
+            cfgDone = true; emptyWait = 0;
+            drainMesh(12);
+            if (!isnan(tV) || !isnan(hV) || !isnan(pV)) break;
+          }
+          if (co2V < 0 && pm25V < 0) { sendTelReq(0x22); delay(550); drainMesh(8); }
+        }
+      }
     }
   }
+
   auto findJNum = [](const String &js, const char* key) -> float {
     String k = "\"" + String(key) + "\":"; int i = js.indexOf(k); if (i < 0) return NAN;
     i += k.length(); while (i < (int)js.length() && (js[i] == ' ' || js[i] == '"')) i++;
@@ -2506,18 +3020,44 @@ String runSingleIpSensorPoll(String ip, int minV, bool fullProbe, bool applyToDb
   if (sn.length() == 0) sn = ip.substring(ip.length() > 4 ? ip.length() - 4 : 0);
   if (ln.length() == 0) ln = "IP " + ip;
   if (applyToDb) {
-    prefs.begin("mesh_ai_hub", true);
+    prefs.begin("mesh_nodes", true);
     String keepSn = prefs.getString(nvsNodeKey("sn_", ip).c_str(), "");
     String keepAl = prefs.getString(nvsNodeKey("al_", ip).c_str(), "");
     uint8_t keepRl = prefs.getUChar(nvsNodeKey("rl_", ip).c_str(), 0);
     prefs.end();
-    upsertLoraNode(ip, keepSn.length() > 0 ? keepSn : sn, "IP", tV, hV, pV, 0, 0.0f, ln, false, wV, lV, NAN);
+    bool prevSel = false;
+    for (const auto &ex : state.loraNodes) if (ex.id == ip) { prevSel = ex.selectedForScreen; break; }
+    if (nId == ip && cached != nullptr && cached->ipNodeNum != 0) {
+      char idB[16]; snprintf(idB, sizeof(idB), "!%08x", cached->ipNodeNum); nId = String(idB);
+    }
+    if (nId.startsWith("!") && isnan(tV) && isnan(hV) && isnan(pV)) {
+      for (const auto &rf : state.loraNodes) {
+        if (rf.id == nId && (!isnan(rf.temp) || !isnan(rf.hum) || !isnan(rf.press))) {
+          tV = rf.temp; hV = rf.hum; pV = rf.press; lV = rf.light; wV = rf.wind;
+          if (batV < 0 && rf.batPct >= 0) batV = rf.batPct;
+          break;
+        }
+      }
+    }
+
+    String useSn = (keepSn.length() > 0) ? keepSn : ((cached && cached->shortName.length() > 0) ? cached->shortName : sn);
+    upsertLoraNode(ip, useSn, "IP", tV, hV, pV, 0, 0.0f, keepAl.length() > 0 ? keepAl : ln, false, wV, lV, NAN);
     for (auto &n : state.loraNodes) {
       if (n.id == ip) {
-        if (keepSn.length() > 0) n.shortName = utf8Trunc4(keepSn);
-        if (keepAl.length() > 0) n.aliasName = keepAl;
+        n.via = "IP";
+        n.isImported = false;
+        n.selectedForScreen = prevSel;
+        n.lastSeen = millis();
+        if (nId.startsWith("!") && nId.length() >= 8) n.ipNodeNum = (uint32_t)strtoul(nId.substring(1).c_str(), nullptr, 16);
+        if (co2V >= 0) n.co2 = co2V;
+        if (pm25V >= 0) n.pm25 = pm25V;
+        time_t aLoc = getActiveLocalTime();
+        if (aLoc > 1700000000L) n.lastSeenEpoch = (uint32_t)(aLoc - cfg.gmtOffsetSec);
+        if (useSn.length() > 0) n.shortName = utf8Trunc4(useSn);
+        if (keepAl.length() > 0) { n.aliasName = keepAl; n.longName = keepAl; }
         n.role = (keepRl > 0) ? keepRl : 6;
         n.ipProtoType = detType; n.lastIpPollMs = millis();
+
         strlcpy(n.ipEngineName, detEng.c_str(), sizeof(n.ipEngineName));
         strlcpy(n.ipEndpoint, detPath.c_str(), sizeof(n.ipEndpoint));
         strlcpy(n.ipNetName, ln.c_str(), sizeof(n.ipNetName));
@@ -2542,6 +3082,85 @@ String runSingleIpSensorPoll(String ip, int minV, bool fullProbe, bool applyToDb
   if (!isnan(pV)) jOut += ",\"p\":" + String(pV, 0);
   return jOut + ",\"log\":\"" + jsonEsc(pLog) + "\"}";
 }
+
+const char BLE_PULT_HTML[] PROGMEM = R"rawliteral(
+<!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mesh + NTP + AI Station (BLE Full)</title><style>
+body{font-family:sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:12px}h2{margin:0;color:#38bdf8;font-size:18px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.badge{background:#1e293b;border:1px solid #38bdf8;color:#7dd3fc;font-size:11px;padding:2px 6px;border-radius:4px;font-family:monospace}
+.tabs{display:flex;flex-wrap:wrap;gap:5px;margin:10px 0}.tab{background:#1e293b;border:1px solid #334155;color:#cbd5e1;padding:6px 10px;border-radius:5px;cursor:pointer;font-size:12px}
+.tab.active{background:#0284c7;color:#fff;border-color:#38bdf8;font-weight:600}.panel{display:none;background:#1e293b;border:1px solid #334155;border-radius:7px;padding:10px}.panel.active{display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px}.card{background:#0f172a;border:1px solid #334155;border-radius:6px;padding:9px}
+.card h4{margin:0 0 6px;color:#7dd3fc;font-size:13px;border-bottom:1px solid #1e293b;padding-bottom:3px}
+input,select{width:100%;box-sizing:border-box;background:#1e293b;border:1px solid #475569;color:#f8fafc;padding:5px;border-radius:4px;margin-top:3px;font-size:12px}
+.chk{display:flex;align-items:center;margin-top:5px;font-size:12px;gap:5px}.chk input{width:15px;height:15px;margin:0}
+button{background:#0284c7;color:#fff;border:none;padding:6px 10px;border-radius:5px;cursor:pointer;font-size:12px;font-weight:600;margin:4px 3px 0 0}
+button.sec{background:#334155}button.warn{background:#d97706}button.ok{background:#059669}.hw-dim{opacity:.55}
+.box{height:160px;overflow-y:auto;background:#0f172a;border:1px solid #334155;padding:7px;border-radius:5px;font-size:12px;margin-bottom:6px}
+table{width:100%;border-collapse:collapse;font-size:11.5px}th,td{border-bottom:1px solid #334155;padding:4px;text-align:left}
+</style></head><body>
+<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+<h2>Mesh + NTP + AI Station <span id="chip_badge" class="badge">[BLE Оффлайн]</span></h2>
+<div><button id="btn_ble_conn" class="ok" onclick="bleConnect()">🔵 Подключить BLE</button>
+<button class="sec" onclick="bleSaveAll(false)">⚡ Применить</button><button class="sec" onclick="bleSaveAll(true)">💾 Ребут</button></div></div>
+<div class="tabs"><button class="tab active" onclick="showTab(0)">Обзор/Чат</button><button class="tab" onclick="showTab(1)">Мешка/MQTT</button>
+<button class="tab" onclick="showTab(2)">Датчики/GPS</button><button class="tab" onclick="showTab(3)">Экраны</button>
+<button class="tab" onclick="showTab(4)">Реле/LED/5кн</button><button class="tab" onclick="showTab(5)">Logs</button><button class="tab" onclick="showTab(6)">ИИ/Сеть/Звук</button></div>
+<div class="panel active" id="p0"><div class="grid">
+<div class="card"><h4>Время и GPS</h4><div>ESP: <b id="st_esp_t">--:--:--</b></div><div style="font-size:11.5px;color:#94a3b8">Спутн: <b id="st_sats">0</b> | Точн: <b id="st_acc">--</b></div></div>
+<div class="card"><h4>Погода и LoRa</h4><div>Дом: <b id="st_in">--</b></div><div>Сеть: <b id="st_out">--</b></div><div style="font-size:11.5px;color:#38bdf8">RX/TX: <b id="st_lcnt">0/0</b></div></div>
+<div class="card"><h4>Действия</h4><button class="ok" onclick="bleSend('scan')">Поиск нод</button><button class="sec" onclick="bleSend('next')">Слайд</button><button class="warn" onclick="bleSend('wake')">Джарвис</button><button class="sec" onclick="bleSend('r1')">Реле 1</button><button class="sec" onclick="bleSend('r2')">Реле 2</button></div></div>
+<div class="grid" style="margin-top:8px"><div class="card"><h4>Чат</h4><div class="box" id="chat_box"></div>
+<div style="display:flex;gap:4px"><select id="chat_to" style="width:120px"><option value="broadcast">Общий</option></select><input id="chat_in" placeholder="Текст..."><button onclick="sendBleChat('lora')">Эфир</button><button class="ok" onclick="sendBleChat('ai')">ИИ</button></div></div>
+<div class="card"><h4>Ноды</h4><table><thead><tr><th>Имя</th><th>ID</th><th>Канал</th><th>Данные</th><th>RSSI</th></tr></thead><tbody id="nodes_tbl"></tbody></table></div></div></div>
+<div class="panel" id="p1"><div class="grid">
+<div class="card"><h4>Узел LoRa</h4><div style="display:flex;gap:4px"><input id="nodeShortName" maxlength="4" style="width:65px" placeholder="684c"><input id="nodeLongName" placeholder="Длинное имя"></div>
+<select id="loraRole"><option value="0">CLIENT</option><option value="1">CLIENT_MUTE</option><option value="2">ROUTER</option><option value="5">TRACKER</option><option value="6">SENSOR</option><option value="8">CLIENT_HIDDEN</option><option value="12">CLIENT_BASE</option></select>
+<div style="display:flex;gap:4px"><input id="loraChanName" placeholder="LongFast"><input id="loraChanPsk" placeholder="AQ=="></div>
+<label class="chk"><input type="checkbox" id="loraEnabled"> LoRa ВКЛ</label><label class="chk"><input type="checkbox" id="loraTxEnabled"> TX ВКЛ</label>
+<div style="display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:4px"><input type="number" step="0.001" id="loraFreq" placeholder="869.075"><input type="number" id="loraChanNum" placeholder="0"><input type="number" id="loraTxPower" placeholder="20"></div>
+<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:3px"><input type="number" id="loraCsPin" placeholder="CS"><input type="number" id="loraDio1Pin" placeholder="DIO1"><input type="number" id="loraRstPin" placeholder="RST"><input type="number" id="loraBusyPin" placeholder="BUSY"><input type="number" id="loraSckPin" placeholder="SCK"><input type="number" id="loraMisoPin" placeholder="MISO"><input type="number" id="loraMosiPin" placeholder="MOSI"><input type="number" id="loraVextPin" placeholder="VEXT"></div></div>
+<div class="card" id="card_mqtt"><h4>MQTT</h4><label class="chk"><input type="checkbox" id="mqttEnabled"> MQTT ВКЛ</label><label class="chk"><input type="checkbox" id="mqttBridgeLora"> Мост LoRa↔MQTT</label>
+<div style="display:grid;grid-template-columns:1.5fr 60px;gap:4px"><input id="mqttServer" placeholder="mqtt.onemesh.ru"><input type="number" id="mqttPort" placeholder="1883"></div>
+<input id="mqttTopic" placeholder="msh/RU/#"><div style="display:flex;gap:4px"><input id="mqttUser" placeholder="Логин"><input id="mqttPass" placeholder="Пароль"></div></div></div></div>
+<div class="panel" id="p2"><div class="grid">
+<div class="card"><h4>Датчики I2C</h4><div style="display:flex;gap:4px"><input type="number" id="sensorSdaPin" placeholder="SDA"><input type="number" id="sensorSclPin" placeholder="SCL"></div>
+<div style="display:flex;gap:4px"><select id="sensorBaroModel"><option value="0">Баро: Выкл</option><option value="1">BME280</option><option value="2">BMP280</option></select><select id="sensorHumModel"><option value="0">Влаж: Выкл</option><option value="1">AHT10</option><option value="2">AHT20</option><option value="3">SHT31</option></select></div></div>
+<div class="card"><h4>GPS</h4><label class="chk"><input type="checkbox" id="gpsEnabled"> GPS ВКЛ</label>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px"><input type="number" id="gpsPwrPin" placeholder="PWR"><input type="number" id="gpsRxPin" placeholder="RX"><input type="number" id="gpsTxPin" placeholder="TX"></div>
+<div style="display:flex;gap:4px"><input type="number" step="0.00001" id="fixedLat" placeholder="Lat"><input type="number" step="0.00001" id="fixedLon" placeholder="Lon"></div></div></div></div>
+<div class="panel" id="p3"><div class="grid"><div class="card"><h4>Экраны и Кадрирование</h4>
+<label class="chk"><input type="checkbox" id="internalOledEnabled"> OLED ВКЛ</label><label class="chk"><input type="checkbox" id="invertDisplay"> Инверсия</label>
+<input type="range" min="5" max="255" id="internalOledBrightness" oninput="bleSend('br '+this.value)">
+<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:3px"><input type="number" id="tftCropX" placeholder="X"><input type="number" id="tftCropY" placeholder="Y"><input type="number" id="tftCropW" placeholder="Ш"><input type="number" id="tftCropH" placeholder="В"></div>
+<label class="chk"><input type="checkbox" id="manualCarousel"> Ручной режим (Р)</label></div></div></div>
+<div class="panel" id="p4"><div class="grid"><div class="card"><h4>5 кнопок (ТВ/монитор) и Расширители</h4>
+<label class="chk"><input type="checkbox" id="btn5Mode"> Режим 5 кнопок ВКЛ</label>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:3px"><input type="number" id="btnPin" placeholder="PRG"><input type="number" id="prgExtPin" placeholder="Дубль PRG"><input type="number" id="launcherBtnPin" placeholder="Launch"></div>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:3px"><input type="number" id="menuBtnPin" placeholder="Menu"><input type="number" id="upBtnPin" placeholder="Up (+)"><input type="number" id="downBtnPin" placeholder="Down (-)"></div>
+<label class="chk"><input type="checkbox" id="pca9685Enabled"> PCA9685 (100..115)</label><label class="chk"><input type="checkbox" id="mcp23017Enabled"> MCP23017 (200..215)</label></div></div></div>
+<div class="panel" id="p5"><div class="card"><h4>Журнал (Logs) <button class="warn" onclick="bleLogs={};renderLogs();bleSend('clrlog')">Очистить</button></h4><div class="box" id="logs_box" style="height:220px;font-family:monospace;font-size:11px"></div></div></div>
+<div class="panel" id="p6"><div class="grid"><div class="card"><h4>I2S и 4 канала громкости</h4>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:3px"><input type="number" id="i2sBclkPin" placeholder="BCLK"><input type="number" id="i2sLrcPin" placeholder="LRC"><input type="number" id="i2sDinPin" placeholder="DIN"></div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px"><div><small>Будильник%</small><input type="number" id="volAlarmPct"></div><div><small>Система%</small><input type="number" id="volSysPct"></div><div><small>Джарвис%</small><input type="number" id="volAiPct"></div><div><small>Музыка%</small><input type="number" id="volMusicPct"></div></div></div>
+<div class="card" id="card_wifi"><h4>Сеть Wi-Fi и ИИ ПК</h4><select id="radio24Mode"><option value="0">0 - Wi-Fi</option><option value="1">1 - BLE</option><option value="2">2 - ВЫКЛ</option></select>
+<div style="display:flex;gap:4px"><input id="wifiSsid" placeholder="SSID"><input id="wifiPass" type="password" placeholder="Пароль"></div>
+<div class="chk"><input type="checkbox" id="aiGatewayEnabled"> ИИ ПК ВКЛ</div><div style="display:flex;gap:4px"><input id="pcHostIp" placeholder="IP ПК"><input id="aiName" placeholder="Джарвис"></div></div></div></div>
+<script>
+const bleFields=['nodeShortName','nodeLongName','loraRole','loraChanName','loraChanPsk','loraEnabled','loraTxEnabled','loraFreq','loraChanNum','loraTxPower','loraCsPin','loraDio1Pin','loraRstPin','loraBusyPin','loraSckPin','loraMisoPin','loraMosiPin','loraVextPin','mqttEnabled','mqttBridgeLora','mqttServer','mqttPort','mqttTopic','mqttUser','mqttPass','sensorSdaPin','sensorSclPin','sensorBaroModel','sensorHumModel','gpsEnabled','gpsPwrPin','gpsRxPin','gpsTxPin','fixedLat','fixedLon','internalOledEnabled','invertDisplay','internalOledBrightness','tftCropX','tftCropY','tftCropW','tftCropH','manualCarousel','btn5Mode','btnPin','prgExtPin','launcherBtnPin','menuBtnPin','upBtnPin','downBtnPin','pca9685Enabled','mcp23017Enabled','i2sBclkPin','i2sLrcPin','i2sDinPin','volAlarmPct','volSysPct','volAiPct','volMusicPct','radio24Mode','wifiSsid','wifiPass','aiGatewayEnabled','pcHostIp','aiName'];
+let bleRx=null,bleTx=null,bleBuf='',cfgChunks={},bleNodes={},bleChat={},bleLogs={};
+function showTab(n){document.querySelectorAll('.tab').forEach((t,i)=>t.classList.toggle('active',i===n));document.querySelectorAll('.panel').forEach((p,i)=>p.classList.toggle('active',i===n));}
+async function bleConnect(){const d=await navigator.bluetooth.requestDevice({filters:[{services:['6e400001-b5a3-f393-e0a9-e50e24dcca9e']}]}),s=await d.gatt.connect(),v=await s.getPrimaryService('6e400001-b5a3-f393-e0a9-e50e24dcca9e');bleRx=await v.getCharacteristic('6e400002-b5a3-f393-e0a9-e50e24dcca9e');bleTx=await v.getCharacteristic('6e400003-b5a3-f393-e0a9-e50e24dcca9e');await bleTx.startNotifications();bleTx.addEventListener('characteristicvaluechanged',e=>{bleBuf+=new TextDecoder().decode(e.target.value);let n;while((n=bleBuf.indexOf('\n'))>=0){onBleLine(bleBuf.slice(0,n));bleBuf=bleBuf.slice(n+1);}});document.getElementById('btn_ble_conn').innerText='🟢 Подключён';await bleSend('get_cfg');}
+async function bleSend(c){if(!bleRx)return;const enc=new TextEncoder().encode(c+'\n');for(let i=0;i<enc.length;i+=160){await bleRx.writeValueWithoutResponse(enc.slice(i,i+160));await new Promise(r=>setTimeout(r,15));}}
+async function bleSaveAll(reb){if(!bleRx)return;const o={};bleFields.forEach(k=>{const e=document.getElementById(k);if(e)o[k]=(e.type==='checkbox')?(e.checked?1:0):e.value;});const raw=JSON.stringify(o);for(let i=0;i<raw.length;i+=140)await bleSend('cfg_set '+raw.slice(i,i+140));await bleSend('cfg_save '+(reb?'1':'0'));alert(reb?'Сохранено! Ребут...':'Применено!');}
+function sendBleChat(m){const i=document.getElementById('chat_in'),t=i.value.trim(),to=document.getElementById('chat_to').value;if(!t)return;i.value='';bleSend(m==='ai'?('ai '+t):(to==='broadcast'?('chat '+t):('dm '+to+' '+t)));}
+function renderLogs(){const b=document.getElementById('logs_box');b.innerHTML=Object.keys(bleLogs).sort((a,b)=>a-b).map(k=>`<div>${bleLogs[k]}</div>`).join('');b.scrollTop=b.scrollHeight;}
+function onBleLine(s){try{const d=JSON.parse(s);if(d.tp==='st'){document.getElementById('st_esp_t').innerText=d.t||'--';document.getElementById('st_sats').innerText=d.sat||0;document.getElementById('st_acc').innerText=d.acc||'--';document.getElementById('st_in').innerText=d.in||'--';document.getElementById('st_out').innerText=d.out||'--';document.getElementById('st_lcnt').innerText=(d.lrx||0)+'/'+(d.ltx||0);if(d.chip){document.getElementById('chip_badge').innerText='['+d.chip+']';if(d.wfHw===0)document.getElementById('card_wifi').classList.add('hw-dim');}}else if(d.tp==='cfg'){cfgChunks[d.p]=d.d;if(Object.keys(cfgChunks).length>=d.n){let f='';for(let i=1;i<=d.n;i++)f+=(cfgChunks[i]||'');cfgChunks={};const c=JSON.parse(f);bleFields.forEach(k=>{const e=document.getElementById(k);if(e&&c[k]!==undefined){if(e.type==='checkbox')e.checked=!!c[k];else e.value=c[k];}});if(c.chip)document.getElementById('chip_badge').innerText='['+c.chip+']';}}else if(d.tp==='nd'){bleNodes[d.id]=d;const a=Object.values(bleNodes);document.getElementById('nodes_tbl').innerHTML=a.map(x=>`<tr><td><b>${x.nm}</b></td><td>${x.id}</td><td>${x.v}</td><td>${x.t}/${x.h}</td><td>${x.rs}</td></tr>`).join('');const sel=document.getElementById('chat_to'),v=sel.value;sel.innerHTML='<option value="broadcast">Общий</option>'+a.map(x=>`<option value="${x.id}">ЛС: ${x.nm}</option>`).join('');if([...sel.options].some(o=>o.value===v))sel.value=v;}else if(d.tp==='ch'){bleChat[d.i]=d;const b=document.getElementById('chat_box');b.innerHTML=Object.keys(bleChat).sort((a,b)=>a-b).map(k=>`<div><b>[${bleChat[k].tm}] ${bleChat[k].s}:</b> ${bleChat[k].m}</div>`).join('');b.scrollTop=b.scrollHeight;}else if(d.tp==='lg'){bleLogs[d.i]=d.v;renderLogs();}}catch(e){}}
+</script></body></html>
+)rawliteral";
+
+void registerConfigRoutes();
+void registerExtraRoutes();
 
 void initWebServer() {
   if (cfg.guestPortalEnabled) {
@@ -2579,32 +3198,20 @@ void initWebServer() {
   });
   server.on("/ble_pult.html", HTTP_GET, []() {
     server.sendHeader("Content-Disposition", "attachment; filename=\"ble_pult.html\"");
-    String h = "<!DOCTYPE html><html lang='ru'><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Mesh + NTP + AI BLE</title>";
-    h += "<style>body{font-family:sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:12px}h2{margin:0 0 10px;color:#38bdf8;font-size:19px}.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}.tab{background:#1e293b;border:1px solid #334155;color:#cbd5e1;padding:7px 12px;border-radius:6px;cursor:pointer;font-size:13px}.tab.active{background:#0284c7;color:#fff;border-color:#38bdf8;font-weight:600}.panel{display:none;background:#1e293b;border:1px solid #334155;border-radius:8px;padding:12px}.panel.active{display:block}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}.card{background:#0f172a;border:1px solid #334155;border-radius:6px;padding:10px}.card h4{margin:0 0 8px;color:#7dd3fc;font-size:14px;border-bottom:1px solid #1e293b;padding-bottom:4px}input,select{width:100%;box-sizing:border-box;background:#1e293b;border:1px solid #475569;color:#f8fafc;padding:6px 8px;border-radius:4px;margin-top:4px;font-size:13px}button{background:#0284c7;color:#fff;border:none;padding:8px 12px;border-radius:5px;cursor:pointer;font-size:13px;font-weight:600;margin:6px 4px 0 0}button.sec{background:#334155}button.warn{background:#d97706}button.ok{background:#059669}.box{height:170px;overflow-y:auto;background:#0f172a;border:1px solid #334155;padding:8px;border-radius:5px;font-size:12px;margin-bottom:6px}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border-bottom:1px solid #334155;padding:5px 4px;text-align:left}</style></head><body>";
-    h += "<h2>Mesh + NTP + AI (BLE Пульт) <button class='ok' style='margin:0 0 0 8px' onclick='conn()'>Подключить BLE</button> <span id='st' style='font-size:13px;color:#f87171'>Откл</span></h2>";
-    h += "<div class='tabs'><button class='tab active' onclick='tb(0)'>Обзор и Чат</button><button class='tab' onclick='tb(1)'>Управление и Экран</button><button class='tab' onclick='tb(2)'>Радио 2.4G / Wi-Fi / Logs</button></div>";
-    h += "<div class='panel active' id='p0'><div class='grid'><div class='card'><h4>Время и GPS</h4><div>Время: <b id='t_v' style='font-size:17px'>--:--:--</b></div><div style='font-size:12px;color:#94a3b8;margin-top:4px'>Спутники: <b id='s_v'>0</b> | Точность: <b id='a_v'>--</b></div></div>";
-    h += "<div class='card'><h4>Погода и Эфир</h4><div>Дом: <b id='in_v'>--</b> (<span id='ine_v'>--</span>)</div><div style='margin-top:4px'>Улица: <b id='out_v'>--</b> (<span id='oute_v'>--</span>)</div><div style='font-size:12px;color:#38bdf8;margin-top:4px'>LoRa RX/TX: <b id='l_v'>0/0</b></div></div>";
-    h += "<div class='card'><h4>Быстрые действия</h4><button class='ok' onclick=\"send('scan')\">Поиск нод</button><button class='sec' onclick=\"send('next')\">След. слайд</button><button class='warn' onclick=\"send('wake')\">Джарвис</button><button class='sec' id='r1_b' onclick=\"send('r1')\">Реле 1</button><button class='sec' id='r2_b' onclick=\"send('r2')\">Реле 2</button></div></div>";
-    h += "<div class='grid' style='margin-top:10px'><div class='card'><h4>Чат LoRa / Mesh</h4><div class='box' id='ch_b'></div><div style='display:flex;gap:6px'><select id='to_s' style='width:140px'><option value='broadcast'>Общий канал</option></select><input id='msg_i' placeholder='Сообщение в эфир...'><button onclick='sMsg()'>В Эфир</button></div></div>";
-    h += "<div class='card'><h4>Активные ноды</h4><table><thead><tr><th>Имя</th><th>ID</th><th>Канал</th><th>Показания</th><th>RSSI</th></tr></thead><tbody id='nd_t'></tbody></table></div></div></div>";
-    h += "<div class='panel' id='p1'><div class='grid'><div class='card'><h4>Экран и Кнопка PRG</h4><label>Яркость OLED (5..255)</label><input type='range' min='5' max='255' value='200' onchange=\"send('br '+this.value)\"><button class='sec' onclick=\"send('car')\">Карусель А / Р</button><button class='sec' onclick=\"send('inv')\">Инверсия цвета</button><button class='sec' onclick=\"send('alm')\">Будильник Вкл/Выкл</button></div>";
-    h += "<div class='card'><h4>Таймер (сек)</h4><input type='number' id='tm_i' value='300' placeholder='Секунды'><button class='ok' onclick=\"send('tmr '+document.getElementById('tm_i').value)\">Старт таймера</button><button class='sec' onclick=\"send('tmr 0')\">Стоп</button></div></div></div>";
-    h += "<div class='panel' id='p2'><div class='grid'><div class='card'><h4>Режим 2.4 ГГц и Wi-Fi</h4><button class='ok' onclick=\"send('mode 0')\">0 - Включить Wi-Fi</button><button class='warn' onclick=\"send('mode 2')\">2 - ВЫКЛ 2.4G (Чистый LoRa)</button><button class='sec' onclick=\"send('reboot')\">Перезагрузка</button><input id='wf_s' placeholder='SSID роутера'><input id='wf_p' type='password' placeholder='Пароль Wi-Fi'><button class='ok' onclick=\"send('wifi '+document.getElementById('wf_s').value+' '+document.getElementById('wf_p').value)\">Сохранить Wi-Fi</button></div>";
-    h += "<div class='card'><h4>Системный журнал (Logs) <button class='sec' style='margin:0 0 0 6px;padding:4px 8px' onclick='cpLg()'>Копия</button><button class='sec' style='margin:0 0 0 4px;padding:4px 8px' onclick=\"lg={};rLg();send('clrlog')\">Очистить</button></h4><div class='box' id='lg_b' style='font-family:monospace;font-size:12px;height:220px'></div></div></div></div>";
-    h += "<script>let rx,tx,b='',nd={},ch={},lg={};function tb(n){document.querySelectorAll('.tab').forEach((t,i)=>t.classList.toggle('active',i===n));document.querySelectorAll('.panel').forEach((p,i)=>p.classList.toggle('active',i===n));}";
-    h += "function rNd(){const a=Object.values(nd);document.getElementById('nd_t').innerHTML=a.map(x=>`<tr><td><b>${x.nm}</b></td><td>${x.id}</td><td>${x.v}</td><td>${x.t} / ${x.h}</td><td>${x.rs}</td></tr>`).join('');const s=document.getElementById('to_s'),v=s.value;s.innerHTML='<option value=\"broadcast\">Общий канал</option>'+a.map(x=>`<option value=\"${x.id}\">ЛС: ${x.nm}</option>`).join('');if([...s.options].some(o=>o.value===v))s.value=v;}";
-    h += "function rCh(){const e=document.getElementById('ch_b');e.innerHTML=Object.keys(ch).sort((a,b)=>a-b).map(k=>`<div><b>[${ch[k].tm}] ${ch[k].s}:</b> ${ch[k].m}</div>`).join('');e.scrollTop=e.scrollHeight;}";
-    h += "function rLg(){const e=document.getElementById('lg_b'),esc=v=>String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;');e.innerHTML=Object.keys(lg).sort((a,b)=>a-b).map(k=>lg[k].split(' | ').map(p=>(p.startsWith('(DIAG:')||p.startsWith('(CFG:'))?`<div style='margin-left:140px;font-size:10px;color:#94a3b8'>${esc(p)}</div>`:`<div>${esc(p)}</div>`).join('')).join('');e.scrollTop=e.scrollHeight;}";
-    h += "function cpLg(){const t=document.createElement('textarea');t.value=Object.keys(lg).sort((a,b)=>a-b).map(k=>lg[k].replace(/ \\| /g,'\\n   ')).join('\\n');document.body.appendChild(t);t.select();document.execCommand('copy');document.body.removeChild(t);}";
-    h += "function onL(s){try{const d=JSON.parse(s);if(d.tp==='st'){document.getElementById('t_v').innerText=d.t;document.getElementById('s_v').innerText=d.sat;document.getElementById('a_v').innerText=d.acc;document.getElementById('in_v').innerText=d.in;document.getElementById('ine_v').innerText=d.ine;document.getElementById('out_v').innerText=d.out;document.getElementById('oute_v').innerText=d.oute;document.getElementById('l_v').innerText=d.lrx+'/'+d.ltx;document.getElementById('r1_b').innerText='Реле 1: '+(d.r1?'ON':'OFF');document.getElementById('r2_b').innerText='Реле 2: '+(d.r2?'ON':'OFF');}else if(d.tp==='nd'){nd[d.id]=d;rNd();}else if(d.tp==='ch'){ch[d.i]=d;rCh();}else if(d.tp==='lg'){lg[d.i]=d.v;rLg();}}catch(e){}}";
-    h += "async function conn(){const d=await navigator.bluetooth.requestDevice({filters:[{services:['6e400001-b5a3-f393-e0a9-e50e24dcca9e']}]}),s=await d.gatt.connect(),v=await s.getPrimaryService('6e400001-b5a3-f393-e0a9-e50e24dcca9e');rx=await v.getCharacteristic('6e400002-b5a3-f393-e0a9-e50e24dcca9e');tx=await v.getCharacteristic('6e400003-b5a3-f393-e0a9-e50e24dcca9e');await tx.startNotifications();tx.addEventListener('characteristicvaluechanged',e=>{b+=new TextDecoder().decode(e.target.value);let n;while((n=b.indexOf('\\n'))>=0){onL(b.slice(0,n));b=b.slice(n+1);}});document.getElementById('st').innerText='Подключено';document.getElementById('st').style.color='#4ade80';}";
-    h += "async function send(c){if(rx)await rx.writeValueWithoutResponse(new TextEncoder().encode(c+'\\n'));}function sMsg(){const i=document.getElementById('msg_i'),t=i.value.trim(),to=document.getElementById('to_s').value;if(!t)return;i.value='';send(to==='broadcast'?('chat '+t):('dm '+to+' '+t));}</script></body></html>";
-    server.send(200, "text/html; charset=utf-8", h);
+    server.send_P(200, "text/html; charset=utf-8", BLE_PULT_HTML);
   });
-  server.on("/api/config", HTTP_GET, []() {
-    String j = "{";
+  registerConfigRoutes();
+  registerExtraRoutes();
+}
+
+String bleCfgRxBuf = "";
+
+String buildFullConfigJson() {
+    String j = "{\"chip\":\"" + jsonEsc(state.chipModel) + "\",\"brd\":\"" + jsonEsc(getBoardModelLabel()) + "\",\"wfHw\":" + String(state.hasHwWifi ? 1 : 0) + ",\"blHw\":" + String(state.hasHwBle ? 1 : 0) + ",";
+    j += "\"btn5Mode\":" + String(cfg.btn5Mode ? 1 : 0) + ",\"prgExtPin\":" + String(cfg.prgExtPin) + ",\"menuBtnPin\":" + String(cfg.menuBtnPin) + ",\"upBtnPin\":" + String(cfg.upBtnPin) + ",\"downBtnPin\":" + String(cfg.downBtnPin) + ",";
+    j += "\"volAlarmPct\":" + String(cfg.volAlarmPct) + ",\"volSysPct\":" + String(cfg.volSysPct) + ",\"volAiPct\":" + String(cfg.volAiPct) + ",\"volMusicPct\":" + String(cfg.volMusicPct) + ",";
     j += "\"radio24Mode\":" + String(cfg.radio24Mode) + ",\"wifiTxPower\":" + String(cfg.wifiTxPower) + ",\"wifiLongRange\":" + String(cfg.wifiLongRange ? 1 : 0) + ",\"manualCarousel\":" + String(cfg.manualCarousel ? 1 : 0) + ",\"wifiSsid\":\"" + jsonEsc(cfg.wifiSsid) + "\",\"wifiPass\":\"" + jsonEsc(cfg.wifiPass) + "\",";
+
     j += "\"ntpPool\":\"" + jsonEsc(cfg.ntpPool) + "\",\"gmtOffsetSec\":" + String(cfg.gmtOffsetSec) + ",\"ntpServerEnabled\":" + String(cfg.ntpServerEnabled ? 1 : 0) + ",\"imperialUnits\":" + String(cfg.imperialUnits ? 1 : 0) + ",";
     j += "\"mascotEmotion\":" + String(cfg.mascotEmotion) + ",\"mascotPhrase\":\"" + jsonEsc(cfg.mascotPhrase) + "\",\"buzzerPin\":" + String(cfg.buzzerPin) + ",\"alarmEnabled\":" + String(cfg.alarmEnabled ? 1 : 0) + ",\"alarmHour\":" + String(cfg.alarmHour) + ",\"alarmMin\":" + String(cfg.alarmMin) + ",\"alarmDaysMask\":" + String(cfg.alarmDaysMask) + ",\"alarmText\":\"" + jsonEsc(cfg.alarmText) + "\",";
     j += "\"aiGatewayEnabled\":" + String(cfg.aiGatewayEnabled ? 1 : 0) + ",\"pcHostIp\":\"" + jsonEsc(cfg.pcHostIp) + "\",\"aiName\":\"" + jsonEsc(cfg.aiName) + "\",\"koboldPort\":" + String(cfg.koboldPort) + ",\"bridgePort\":" + String(cfg.bridgePort) + ",\"forwardLoraToVoice\":" + String(cfg.forwardLoraToVoice ? 1 : 0) + ",\"relay1Pin\":" + String(cfg.relay1Pin) + ",\"relay1Name\":\"" + jsonEsc(cfg.relay1Name) + "\",\"relay2Pin\":" + String(cfg.relay2Pin) + ",\"relay2Name\":\"" + jsonEsc(cfg.relay2Name) + "\",";
@@ -2616,7 +3223,7 @@ void initWebServer() {
     j += "\"loraEnabled\":" + String(cfg.loraEnabled ? 1 : 0) + ",\"loraTxEnabled\":" + String(cfg.loraTxEnabled ? 1 : 0) + ",\"loraUseLdo\":" + String(cfg.loraUseLdo ? 1 : 0) + ",\"loraFreq\":" + String(cfg.loraFreq, 3) + ",\"loraFreqOffset\":" + String(cfg.loraFreqOffset, 1) + ",\"loraChanNum\":" + String(cfg.loraChanNum) + ",\"loraCustomModem\":" + String(cfg.loraCustomModem ? 1 : 0) + ",\"loraModemPreset\":" + String(cfg.loraModemPreset) + ",\"loraBw\":" + String((int)cfg.loraBw) + ",\"loraSf\":" + String(cfg.loraSf) + ",\"loraCr\":" + String(cfg.loraCr) + ",\"loraRole\":" + String(cfg.loraRole) + ",\"loraRebroadcast\":" + String(cfg.loraRebroadcast) + ",\"loraHopLimit\":" + String(cfg.loraHopLimit) + ",\"loraBeaconSec\":" + String(cfg.loraBeaconSec) + ",\"loraPosSec\":" + String(cfg.loraPosSec) + ",\"loraTelMin\":" + String(cfg.loraTelMin) + ",\"ipAutoPollEnabled\":" + String(cfg.ipAutoPollEnabled ? 1 : 0) + ",\"ipAutoPollMin\":" + String(cfg.ipAutoPollMin) + ",\"loraUnlicensed\":" + String(cfg.loraUnlicensed ? 1 : 0) + ",\"loraOkToMqtt\":" + String(cfg.loraOkToMqtt ? 1 : 0) + ",\"loraChanUplink\":" + String(cfg.loraChanUplink ? 1 : 0) + ",\"loraChanDownlink\":" + String(cfg.loraChanDownlink ? 1 : 0) + ",\"loraTxPower\":" + String(cfg.loraTxPower) + ",\"loraTcxo\":" + String(cfg.loraTcxo) + ",\"loraRxBoost\":" + String(cfg.loraRxBoost) + ",\"loraLdro\":" + String(cfg.loraLdro) + ",";
     j += "\"loraCsPin\":" + String(cfg.loraCsPin) + ",\"loraDio1Pin\":" + String(cfg.loraDio1Pin) + ",\"loraRstPin\":" + String(cfg.loraRstPin) + ",\"loraBusyPin\":" + String(cfg.loraBusyPin) + ",\"loraSckPin\":" + String(cfg.loraSckPin) + ",\"loraMisoPin\":" + String(cfg.loraMisoPin) + ",\"loraMosiPin\":" + String(cfg.loraMosiPin) + ",\"loraFemPwrPin\":" + String(cfg.loraFemPwrPin) + ",\"loraFemCsdPin\":" + String(cfg.loraFemCsdPin) + ",\"loraFemRxPin\":" + String(cfg.loraFemRxPin) + ",\"loraFemTxPin\":" + String(cfg.loraFemTxPin) + ",\"loraVextPin\":" + String(cfg.loraVextPin) + ",\"nodeShortName\":\"" + jsonEsc(cfg.nodeShortName) + "\",\"nodeLongName\":\"" + jsonEsc(cfg.nodeLongName) + "\",\"loraChanName\":\"" + jsonEsc(cfg.loraChanName) + "\",\"loraChanPsk\":\"" + jsonEsc(cfg.loraChanPsk) + "\",\"loraPrivKey\":\"" + jsonEsc(cfg.loraPrivKey) + "\",\"loraPubKey\":\"" + jsonEsc(cfg.loraPubKey) + "\",\"loraAllowLegacyDm\":" + String(cfg.loraAllowLegacyDm ? 1 : 0) + ",";
     j += "\"mqttEnabled\":" + String(cfg.mqttEnabled ? 1 : 0) + ",\"mqttServer\":\"" + jsonEsc(cfg.mqttServer) + "\",\"mqttPort\":" + String(cfg.mqttPort) + ",\"mqttUser\":\"" + jsonEsc(cfg.mqttUser) + "\",\"mqttPass\":\"" + jsonEsc(cfg.mqttPass) + "\",\"mqttTopic\":\"" + jsonEsc(cfg.mqttTopic) + "\",\"mqttBridgeLora\":" + String(cfg.mqttBridgeLora ? 1 : 0) + ",";
-    j += "\"internalOledEnabled\":" + String(cfg.internalOledEnabled ? 1 : 0) + ",\"internalOledMirror\":" + String(cfg.internalOledMirror ? 1 : 0) + ",\"internalOledBrightness\":" + String(cfg.internalOledBrightness) + ",\"nightDimPct\":" + String(cfg.nightDimPct) + ",\"extDispBus\":" + String(cfg.extDispBus) + ",\"extDispChip\":" + String(cfg.extDispChip) + ",\"extDispColors\":" + String(cfg.extDispColors) + ",\"mapCropShape\":" + String(cfg.mapCropShape) + ",\"mapSnapZoom\":" + String(cfg.mapSnapZoom) + ",\"manualClockMode\":" + String(cfg.manualClockMode ? 1 : 0) + ",\"manualClockRetMin\":" + String(cfg.manualClockRetMin) + ",\"wifiSlideEnabled\":" + String(cfg.wifiSlideEnabled ? 1 : 0) + ",\"batSlideEnabled\":" + String(cfg.batSlideEnabled ? 1 : 0) + ",\"nodesListSlideEnabled\":" + String(cfg.nodesListSlideEnabled ? 1 : 0) + ",\"loraInfoSlideEnabled\":" + String(cfg.loraInfoSlideEnabled ? 1 : 0) + ",\"proxyType\":" + String(cfg.proxyType) + ",\"proxyHost\":\"" + jsonEsc(cfg.proxyHost) + "\",\"proxyPort\":" + String(cfg.proxyPort) + ",\"proxyUser\":\"" + jsonEsc(cfg.proxyUser) + "\",\"proxyPass\":\"" + jsonEsc(cfg.proxyPass) + "\",\"extDispW\":" + String(cfg.extDispW) + ",\"extDispH\":" + String(cfg.extDispH) + ",\"extDispBrightness\":" + String(cfg.extDispBrightness) + ",\"extDispSdaMosi\":" + String(cfg.extDispSdaMosi) + ",\"extDispSclSclk\":" + String(cfg.extDispSclSclk) + ",\"extDispCs\":" + String(cfg.extDispCs) + ",\"extDispDc\":" + String(cfg.extDispDc) + ",\"extDispRst\":" + String(cfg.extDispRst) + ",\"extDispBl\":" + String(cfg.extDispBl) + ",";
+    j += "\"internalOledEnabled\":" + String(cfg.internalOledEnabled ? 1 : 0) + ",\"internalOledMirror\":" + String(cfg.internalOledMirror ? 1 : 0) + ",\"internalOledBrightness\":" + String(cfg.internalOledBrightness) + ",\"nightDimPct\":" + String(cfg.nightDimPct) + ",\"extDispBus\":" + String(cfg.extDispBus) + ",\"extDispChip\":" + String(cfg.extDispChip) + ",\"extDispColors\":" + String(cfg.extDispColors) + ",\"mapCropShape\":" + String(cfg.mapCropShape) + ",\"mapSnapZoom\":" + String(cfg.mapSnapZoom) + ",\"mapSnapScaleM\":" + String(cfg.mapSnapScaleM) + ",";
     j += "\"btnPin\":" + String(cfg.btnPin) + ",\"launcherBtnPin\":" + String(cfg.launcherBtnPin) + ",\"launcherScreenEnabled\":" + String(cfg.launcherScreenEnabled ? 1 : 0) + ",\"touchType\":" + String(cfg.touchType) + ",\"touchPin1\":" + String(cfg.touchPin1) + ",\"touchPin2\":" + String(cfg.touchPin2) + ",\"touchPin3\":" + String(cfg.touchPin3) + ",\"touchPin4\":" + String(cfg.touchPin4) + ",\"touchRot\":" + String(cfg.touchRot) + ",\"carouselSec\":" + String(cfg.carouselSec) + ",\"faceScreenEnabled\":" + String(cfg.faceScreenEnabled ? 1 : 0) + ",\"statusScreenEnabled\":" + String(cfg.statusScreenEnabled ? 1 : 0) + ",\"clockScreenEnabled\":" + String(cfg.clockScreenEnabled ? 1 : 0) + ",\"ntpScreenEnabled\":" + String(cfg.ntpScreenEnabled ? 1 : 0) + ",\"chatScreenEnabled\":" + String(cfg.chatScreenEnabled ? 1 : 0) + ",\"calScreenEnabled\":" + String(cfg.calScreenEnabled ? 1 : 0) + ",";
     String lp2 = "[", lpl = "[";
     for (int i = 0; i < 14; i++) { if (i > 0) { lp2 += ","; lpl += ","; } lp2 += String(cfg.ledPin2[i]); lpl += String(cfg.ledPol[i]); }
@@ -2624,12 +3231,26 @@ void initWebServer() {
     j += "\"ledLoraPin\":" + String(cfg.ledLoraPin) + ",\"ledTimerPin\":" + String(cfg.ledTimerPin) + ",\"ledTempPin\":" + String(cfg.ledTempPin) + ",\"ledAlarmPin\":" + String(cfg.ledAlarmPin) + ",\"ledNet24Pin\":" + String(cfg.ledNet24Pin) + ",\"ledGpsPin\":" + String(cfg.ledGpsPin) + ",\"ledMqttPin\":" + String(cfg.ledMqttPin) + ",\"ledExtBatPin\":" + String(cfg.ledExtBatPin) + ",\"ledSolarPin\":" + String(cfg.ledSolarPin) + ",\"ledPin2\":" + lp2 + ",\"ledPol\":" + lpl + ",\"solarMode\":" + String(cfg.solarMode) + ",\"solarLuxMult\":" + String(cfg.solarLuxMult, 1) + ",\"rgbMode\":" + String(cfg.rgbMode) + ",\"rgbRPin\":" + String(cfg.rgbRPin) + ",\"rgbGPin\":" + String(cfg.rgbGPin) + ",\"rgbBPin\":" + String(cfg.rgbBPin) + ",";
     j += "\"usbDetectPin\":" + String(cfg.usbDetectPin) + ",\"solarAdcPin\":" + String(cfg.solarAdcPin) + ",\"solarMaxV\":" + String(cfg.solarMaxV, 1) + ",\"batAdcPin\":" + String(cfg.batAdcPin) + ",\"batDivMult\":" + String(cfg.batDivMult, 2) + ",\"ledNormPct\":" + String(cfg.ledNormPct) + ",\"ledErrPct\":" + String(cfg.ledErrPct) + ",";
     j += "\"netWeatherSlideEnabled\":" + String(cfg.netWeatherSlideEnabled ? 1 : 0) + ",\"radarMapBg\":" + String(cfg.radarMapBg ? 1 : 0) + ",";
-    j += "\"analogClockScreenEnabled\":" + String(cfg.analogClockScreenEnabled ? 1 : 0) + ",\"analogSecHand\":" + String(cfg.analogSecHand ? 1 : 0) + ",\"analogShape\":" + String(cfg.analogShape) + ",\"analogBoxPos\":" + String(cfg.analogBoxPos) + ",\"analogTopFmt\":" + String(cfg.analogTopFmt) + ",\"analogBotFmt\":" + String(cfg.analogBotFmt) + ",\"analogLeftFmt\":" + String(cfg.analogLeftFmt) + ",\"analogRightFmt\":" + String(cfg.analogRightFmt) + ",\"matrixStatusScreenEnabled\":" + String(cfg.matrixStatusScreenEnabled ? 1 : 0) + ",\"mapScreenEnabled\":" + String(cfg.mapScreenEnabled ? 1 : 0) + ",\"radarScreenEnabled\":" + String(cfg.radarScreenEnabled ? 1 : 0) + ",\"radarScaleM\":" + String(cfg.radarScaleM) + ",\"radarFilter\":" + String(cfg.radarFilter) + ",";
+    j += "\"dtnKeepDays\":" + String(cfg.dtnKeepDays) + ",\"dtnAutoSyncMeet\":" + String(cfg.dtnAutoSyncMeet ? 1 : 0) + ",";
+    j += "\"mqtt2Enabled\":" + String(cfg.mqtt2Enabled ? 1 : 0) + ",\"mqtt2BridgeLora\":" + String(cfg.mqtt2BridgeLora ? 1 : 0) + ",\"mqtt2Server\":\"" + jsonEsc(cfg.mqtt2Server) + "\",\"mqtt2Port\":" + String(cfg.mqtt2Port) + ",\"mqtt2User\":\"" + jsonEsc(cfg.mqtt2User) + "\",\"mqtt2Pass\":\"" + jsonEsc(cfg.mqtt2Pass) + "\",\"mqtt2Topic\":\"" + jsonEsc(cfg.mqtt2Topic) + "\",";
+    j += "\"mqtt3Mode\":" + String(cfg.mqtt3Mode) + ",\"mqtt3BridgeLora\":" + String(cfg.mqtt3BridgeLora ? 1 : 0) + ",\"mqtt3FailoverPrimary\":" + String(cfg.mqtt3FailoverPrimary ? 1 : 0) + ",\"mqtt3Server\":\"" + jsonEsc(cfg.mqtt3Server) + "\",\"mqtt3Port\":" + String(cfg.mqtt3Port) + ",\"mqtt3User\":\"" + jsonEsc(cfg.mqtt3User) + "\",\"mqtt3Pass\":\"" + jsonEsc(cfg.mqtt3Pass) + "\",\"mqtt3Topic\":\"" + jsonEsc(cfg.mqtt3Topic) + "\",";
+    j += "\"wiredNetMode\":" + String(cfg.wiredNetMode) + ",\"ethCsPin\":" + String(cfg.ethCsPin) + ",\"ethIntPin\":" + String(cfg.ethIntPin) + ",\"ethRstPin\":" + String(cfg.ethRstPin) + ",\"usbNetMode\":" + String(cfg.usbNetMode) + ",";
+    j += "\"lora1ChipType\":" + String(cfg.lora1ChipType) + ",\"lora2Role\":" + String(cfg.lora2Role) + ",\"lora2Rebroadcast\":" + String(cfg.lora2Rebroadcast) + ",\"lora2BeaconSec\":" + String(cfg.lora2BeaconSec) + ",\"lora2PosSec\":" + String(cfg.lora2PosSec) + ",\"lora2TelMin\":" + String(cfg.lora2TelMin) + ",\"lora2Enabled\":" + String(cfg.lora2Enabled ? 1 : 0) + ",\"lora2TxEnabled\":" + String(cfg.lora2TxEnabled ? 1 : 0) + ",\"lora2UseLdo\":" + String(cfg.lora2UseLdo ? 1 : 0) + ",\"loraDualBridge\":" + String(cfg.loraDualBridge ? 1 : 0) + ",\"lora2ChipType\":" + String(cfg.lora2ChipType) + ",\"lora2ChanName\":\"" + jsonEsc(cfg.lora2ChanName) + "\",\"lora2ChanPsk\":\"" + jsonEsc(cfg.lora2ChanPsk) + "\",\"lora2ChanUplink\":" + String(cfg.lora2ChanUplink ? 1 : 0) + ",\"lora2ChanDownlink\":" + String(cfg.lora2ChanDownlink ? 1 : 0) + ",\"lora2OkToMqtt\":" + String(cfg.lora2OkToMqtt ? 1 : 0) + ",\"lora2Freq\":" + String(cfg.lora2Freq, 3) + ",\"lora2FreqOffset\":" + String(cfg.lora2FreqOffset, 1) + ",\"lora2ChanNum\":" + String(cfg.lora2ChanNum) + ",\"lora2CustomModem\":" + String(cfg.lora2CustomModem ? 1 : 0) + ",\"lora2ModemPreset\":" + String(cfg.lora2ModemPreset) + ",\"lora2Bw\":" + String((int)cfg.lora2Bw) + ",\"lora2Sf\":" + String(cfg.lora2Sf) + ",\"lora2Cr\":" + String(cfg.lora2Cr) + ",\"lora2TxPower\":" + String(cfg.lora2TxPower) + ",\"lora2Tcxo\":" + String(cfg.lora2Tcxo) + ",\"lora2RxBoost\":" + String(cfg.lora2RxBoost) + ",\"lora2Ldro\":" + String(cfg.lora2Ldro) + ",";
+    j += "\"lora2CsPin\":" + String(cfg.lora2CsPin) + ",\"lora2Dio1Pin\":" + String(cfg.lora2Dio1Pin) + ",\"lora2RstPin\":" + String(cfg.lora2RstPin) + ",\"lora2BusyPin\":" + String(cfg.lora2BusyPin) + ",\"lora2SckPin\":" + String(cfg.lora2SckPin) + ",\"lora2MisoPin\":" + String(cfg.lora2MisoPin) + ",\"lora2MosiPin\":" + String(cfg.lora2MosiPin) + ",\"lora2FemPwrPin\":" + String(cfg.lora2FemPwrPin) + ",\"lora2FemCsdPin\":" + String(cfg.lora2FemCsdPin) + ",\"lora2FemRxPin\":" + String(cfg.lora2FemRxPin) + ",\"lora2FemTxPin\":" + String(cfg.lora2FemTxPin) + ",";
+    j += "\"analogClockScreenEnabled\":" + String(cfg.analogClockScreenEnabled ? 1 : 0) + ",\"analogSecHand\":" + String(cfg.analogSecHand ? 1 : 0) + ",\"analogSkin\":" + String(cfg.analogSkin) + ",\"analogShape\":" + String(cfg.analogShape) + ",\"analogBoxPos\":" + String(cfg.analogBoxPos) + ",\"analogTopFmt\":" + String(cfg.analogTopFmt) + ",\"analogBotFmt\":" + String(cfg.analogBotFmt) + ",\"analogLeftFmt\":" + String(cfg.analogLeftFmt) + ",\"analogRightFmt\":" + String(cfg.analogRightFmt) + ",\"matrixStatusScreenEnabled\":" + String(cfg.matrixStatusScreenEnabled ? 1 : 0) + ",\"mapScreenEnabled\":" + String(cfg.mapScreenEnabled ? 1 : 0) + ",\"radarScreenEnabled\":" + String(cfg.radarScreenEnabled ? 1 : 0) + ",\"radarScaleM\":" + String(cfg.radarScaleM) + ",\"radarFilter\":" + String(cfg.radarFilter) + ",";
     j += "\"compassModel\":" + String(cfg.compassModel) + ",\"magDeclination\":" + String(cfg.magDeclination, 1) + ",\"magMountOffset\":" + String(cfg.magMountOffset) + ",\"extBatEnabled\":" + String(cfg.extBatEnabled ? 1 : 0) + ",\"extBatAdcPin\":" + String(cfg.extBatAdcPin) + ",\"extBatDivMult\":" + String(cfg.extBatDivMult, 2) + ",\"uiLang\":" + String(cfg.uiLang) + ",\"hwPresetId\":\"" + jsonEsc(cfg.hwPresetId) + "\",\"enabledModulesMask\":" + String(cfg.enabledModulesMask) + ",";
     j += "\"car\":{\"powerType\":" + String(cfg.car.powerType) + ",\"canMode\":" + String(cfg.car.canMode) + ",\"canPin1\":" + String(cfg.car.canPin1) + ",\"canPin2\":" + String(cfg.car.canPin2) + ",\"canSpeed\":" + String(cfg.car.canSpeed) + ",\"tempEngPin\":" + String(cfg.car.tempEngPin) + ",\"tempCabPin\":" + String(cfg.car.tempCabPin) + ",\"rpmPin\":" + String(cfg.car.rpmPin) + ",\"cylCount\":" + String(cfg.car.cylCount) + ",\"speedPin\":" + String(cfg.car.speedPin) + ",\"speedPpm\":" + String(cfg.car.speedPpm) + ",\"fuelPin\":" + String(cfg.car.fuelPin) + ",\"fuelMode\":" + String(cfg.car.fuelMode) + ",\"fuelTankL\":" + String(cfg.car.fuelTankL) + ",\"fuelBaseL100\":" + String(cfg.car.fuelBaseL100, 1) + ",\"fuelR0\":" + String(cfg.car.fuelR0) + ",\"fuelR50\":" + String(cfg.car.fuelR50) + ",\"fuelR100\":" + String(cfg.car.fuelR100) + ",\"fuelFlapMotPin\":" + String(cfg.car.fuelFlapMotPin) + ",\"fuelFlapSwPin\":" + String(cfg.car.fuelFlapSwPin) + ",\"pAccPin\":" + String(cfg.car.pAccPin) + ",\"pIgnPin\":" + String(cfg.car.pIgnPin) + ",\"pBatPin\":" + String(cfg.car.pBatPin) + ",\"pGenPin\":" + String(cfg.car.pGenPin) + ",\"pPcPin\":" + String(cfg.car.pPcPin) + ",\"pHub5vPin\":" + String(cfg.car.pHub5vPin) + ",\"pDivMult\":" + String(cfg.car.pDivMult, 2) + ",\"pGenThr\":" + String(cfg.car.pGenThr, 1) + ",\"starterLockPin\":" + String(cfg.car.starterLockPin) + ",\"sirenPin\":" + String(cfg.car.sirenPin) + ",\"drlPin\":" + String(cfg.car.drlPin) + ",\"rfidCsPin\":" + String(cfg.car.rfidCsPin) + ",\"rfidIrqPin\":" + String(cfg.car.rfidIrqPin) + ",\"rfidUids\":\"" + jsonEsc(cfg.car.rfidUids) + "\",\"remoteMode\":" + String(cfg.car.remoteMode) + ",\"remotePin\":" + String(cfg.car.remotePin) + ",\"remoteMac\":\"" + jsonEsc(cfg.car.remoteMac) + "\",\"remotePass\":\"" + jsonEsc(cfg.car.remotePass) + "\",\"remoteParanoid\":" + String(cfg.car.remoteParanoid ? 1 : 0) + ",\"doorSwMode\":" + String(cfg.car.doorSwMode) + ",\"doorFlPin\":" + String(cfg.car.doorFlPin) + ",\"doorFrPin\":" + String(cfg.car.doorFrPin) + ",\"doorRlPin\":" + String(cfg.car.doorRlPin) + ",\"doorRrPin\":" + String(cfg.car.doorRrPin) + ",\"hoodSwPin\":" + String(cfg.car.hoodSwPin) + ",\"trunkSwPin\":" + String(cfg.car.trunkSwPin) + ",\"trunkMotPin\":" + String(cfg.car.trunkMotPin) + ",\"hoodMotPin\":" + String(cfg.car.hoodMotPin) + ",\"czType\":" + String(cfg.car.czType) + ",\"czOpenPin\":" + String(cfg.car.czOpenPin) + ",\"czClosePin\":" + String(cfg.car.czClosePin) + ",\"czStatPin\":" + String(cfg.car.czStatPin) + ",\"cz5wPin\":" + String(cfg.car.cz5wPin) + ",\"seatDrvPin\":" + String(cfg.car.seatDrvPin) + ",\"seatPasPin\":" + String(cfg.car.seatPasPin) + ",\"beltDrvPin\":" + String(cfg.car.beltDrvPin) + ",\"beltPasPin\":" + String(cfg.car.beltPasPin) + ",\"liqOilPin\":" + String(cfg.car.liqOilPin) + ",\"liqCoolPin\":" + String(cfg.car.liqCoolPin) + ",\"liqWashPin\":" + String(cfg.car.liqWashPin) + ",\"revSwPin\":" + String(cfg.car.revSwPin) + ",\"sonarTrigPin\":" + String(cfg.car.sonarTrigPin) + ",\"sonarEchoPin\":" + String(cfg.car.sonarEchoPin) + ",\"buzCabPin\":" + String(cfg.car.buzCabPin) + ",\"buzRevPin\":" + String(cfg.car.buzRevPin) + ",\"cam1Mode\":" + String(cfg.car.cam1Mode) + ",\"cam1Pin\":" + String(cfg.car.cam1Pin) + ",\"cam2Mode\":" + String(cfg.car.cam2Mode) + ",\"cam2Pin\":" + String(cfg.car.cam2Pin) + ",\"cam2Fps\":" + String(cfg.car.cam2Fps) + ",\"evGas1Pin\":" + String(cfg.car.evGas1Pin) + ",\"evGas2Pin\":" + String(cfg.car.evGas2Pin) + ",\"evPwmPin\":" + String(cfg.car.evPwmPin) + ",\"evBrakePin\":" + String(cfg.car.evBrakePin) + ",\"evPrndPin\":" + String(cfg.car.evPrndPin) + ",\"evContPrePin\":" + String(cfg.car.evContPrePin) + ",\"evContMainPin\":" + String(cfg.car.evContMainPin) + ",\"evDcdcPin\":" + String(cfg.car.evDcdcPin) + ",\"evPumpPin\":" + String(cfg.car.evPumpPin) + ",\"evChgLockPin\":" + String(cfg.car.evChgLockPin) + ",\"dashRole\":" + String(cfg.car.dashRole) + ",\"dashSkin\":" + String(cfg.car.dashSkin) + ",\"dashLayout\":" + String(cfg.car.dashLayout) + ",\"srcSpeed\":" + String(cfg.car.srcSpeed) + ",\"srcRpm\":" + String(cfg.car.srcRpm) + ",\"srcFuel\":" + String(cfg.car.srcFuel) + ",\"gearMode\":" + String(cfg.car.gearMode) + ",\"gearRPin\":" + String(cfg.car.gearRPin) + ",\"gearNPin\":" + String(cfg.car.gearNPin) + ",\"gear1Pin\":" + String(cfg.car.gear1Pin) + ",\"gear2Pin\":" + String(cfg.car.gear2Pin) + ",\"gear3Pin\":" + String(cfg.car.gear3Pin) + ",\"gear4Pin\":" + String(cfg.car.gear4Pin) + ",\"gear5Pin\":" + String(cfg.car.gear5Pin) + ",\"gear6Pin\":" + String(cfg.car.gear6Pin) + ",\"dashMosi\":" + String(cfg.car.dashMosi) + ",\"dashSclk\":" + String(cfg.car.dashSclk) + ",\"dashDc\":" + String(cfg.car.dashDc) + ",\"dashBl\":" + String(cfg.car.dashBl) + ",\"scrChip\":[" + String(cfg.car.scrChip[0]) + "," + String(cfg.car.scrChip[1]) + "," + String(cfg.car.scrChip[2]) + "," + String(cfg.car.scrChip[3]) + "," + String(cfg.car.scrChip[4]) + "],\"scrCs\":[" + String(cfg.car.scrCs[0]) + "," + String(cfg.car.scrCs[1]) + "," + String(cfg.car.scrCs[2]) + "," + String(cfg.car.scrCs[3]) + "," + String(cfg.car.scrCs[4]) + "],\"scrRole\":[" + String(cfg.car.scrRole[0]) + "," + String(cfg.car.scrRole[1]) + "," + String(cfg.car.scrRole[2]) + "," + String(cfg.car.scrRole[3]) + "," + String(cfg.car.scrRole[4]) + "]}}";
-    server.send(200, "application/json", j);
+    return j;
+}
+
+void applyJsonConfigString(const String &rawBody);
+
+void registerConfigRoutes() {
+  server.on("/api/config", HTTP_GET, []() {
+    server.send(200, "application/json", buildFullConfigJson());
   });
   server.on("/api/state", HTTP_GET, []() {
+
     state.unreadMeshMsg = false;
     time_t gpsLoc = (getCurrentGpsEpoch() > 0) ? (getCurrentGpsEpoch() + cfg.gmtOffsetSec) : 0;
     time_t netLoc = (getCurrentNetEpoch() > 0) ? (getCurrentNetEpoch() + cfg.gmtOffsetSec) : 0;
@@ -2669,21 +3290,51 @@ void initWebServer() {
     if (state.batPct >= 0) numTel += "\"bat\":" + String(state.batPct) + ",";
     String j = "{\"sn\":\"" + jsonEsc(cfg.nodeShortName) + "\",\"ln\":\"" + jsonEsc(cfg.nodeLongName) + "\"," + numTel;
     j += "\"gpsTime\":\"" + formatTimeHMS(gpsLoc) + "\",\"netTime\":\"" + formatTimeHMS(netLoc) + "\",\"loraTime\":\"" + formatTimeHMS(loraLoc) + "\",\"espTime\":\"" + formatTimeHMS(espLoc) + "\",";
-    j += "\"lat\":" + String(state.curLat, 8) + ",\"lon\":" + String(state.curLon, 8) + ",\"hdg\":" + hdgStr + ",\"mapSc\":" + String(cfg.mapSnapScaleM) + ",";
+    j += "\"lat\":" + String(state.curLat, 8) + ",\"lon\":" + String(state.curLon, 8) + ",\"hdg\":" + hdgStr + ",\"mapSc\":" + String(cfg.mapSnapScaleM) + ",\"mapZm\":" + String(cfg.mapSnapZoom) + ",";
     j += "\"tAuto\":" + String(state.timeSrcAuto) + ",\"tMan\":" + String(state.timeSrcManual) + ",\"aiOn\":" + String(aiAlive ? 1 : 0) + ",\"mCar\":" + String(cfg.manualCarousel ? 1 : 0) + ",\"mClk\":" + String(cfg.manualClockMode ? 1 : 0) + ",\"almEn\":" + String(cfg.alarmEnabled ? 1 : 0) + ",";
     j += "\"sats\":" + String(state.gpsSats) + ",\"acc\":\"" + fmtDist(state.accuracyMeters) + "\",\"pwrStr\":\"" + jsonEsc(pwrStr) + "\",\"taStr\":\"" + jsonEsc(taStr) + "\",";
     j += "\"homeStr\":\"" + jsonEsc(homeStr) + "\",\"extSensHtml\":\"" + extHtml + "\",\"netStr\":\"" + jsonEsc(netStr) + "\",\"wCode\":" + String(state.netWeatherCode) + ",\"wSpd\":" + wSpdStr + ",\"wDir\":" + String(state.netWindDir) + ",";
-    j += "\"ip\":\"" + state.ipAddress + "\",\"apMode\":" + String(isApOnly ? 1 : 0) + ",\"mqtt\":" + String(state.mqttConnected ? 1 : 0) + ",";
+    j += "\"ip\":\"" + state.ipAddress + "\",\"apMode\":" + String(isApOnly ? 1 : 0) + ",\"mq1en\":" + String(cfg.mqttEnabled ? 1 : 0) + ",\"mq2en\":" + String(cfg.mqtt2Enabled ? 1 : 0) + ",\"mq3en\":" + String(cfg.mqtt3Mode > 0 ? 1 : 0) + ",\"mqtt\":" + String(state.mqttConnected ? 1 : 0) + ",\"mq2\":" + String(state.mqtt2Connected ? 1 : 0) + ",\"mq3\":" + String(state.mqtt3Connected ? 1 : 0) + ",";
+    j += "\"b1\":" + String((int)cfg.loraFreq) + ",\"b2\":" + String((int)cfg.lora2Freq) + ",\"l2en\":" + String(cfg.lora2Enabled ? 1 : 0) + ",\"l2dbg\":\"" + jsonEsc(state.lora2Debug) + "\",\"l2rx\":" + String(state.lora2RxCount) + ",\"l2tx\":" + String(state.lora2TxCount) + ",";
     j += "\"ldbg\":\"" + jsonEsc(state.loraDebug) + "\",\"lrx\":" + String(state.loraRxCount) + ",\"ltx\":" + String(state.loraTxCount) + ",\"r1\":" + String(state.relay1State ? 1 : 0) + ",\"r2\":" + String(state.relay2State ? 1 : 0) + ",\"chat\":[";
-    for (size_t i = 0; i < state.chatHistory.size(); i++) { if (i > 0) j += ","; const auto &m = state.chatHistory.at(i); j += "{\"t\":\"" + m.timeStr + "\",\"s\":\"" + jsonEsc(m.sender) + "\",\"txt\":\"" + jsonEsc(m.text) + "\",\"v\":" + String(m.viaMask) + "}"; }
-    j += "],\"nodes\":[";
+    size_t cStart = (state.chatHistory.size() > 30) ? (state.chatHistory.size() - 30) : 0;
+    for (size_t i = cStart; i < state.chatHistory.size(); i++) {
+      if (i > cStart) j += ",";
+      const auto &m = state.chatHistory.at(i);
+      j += "{\"id\":" + String(m.msgId) + ",\"p\":\"" + jsonEsc(m.peerId) + "\",\"t\":\"" + m.timeStr + "\",\"dt\":\"" + jsonEsc(m.fullDateStr) + "\",\"s\":\"" + jsonEsc(m.sender) + "\",\"txt\":\"" + jsonEsc(m.text) + "\",\"rx\":\"" + jsonEsc(m.reactions) + "\",\"v\":" + String(m.viaMask) + "}";
+    }
+    j += "]}";
+    server.send(200, "application/json; charset=utf-8", j);
+  });
+  server.on("/api/nodes_state", HTTP_GET, []() {
+    String j = "{\"nodes\":[";
     time_t actLoc = getActiveLocalTime();
     time_t nowUtc = (actLoc > 0) ? (actLoc - cfg.gmtOffsetSec) : time(nullptr);
-    for (size_t i = 0; i < state.loraNodes.size(); i++) { if (i > 0) j += ","; const auto &n = state.loraNodes.at(i); String th = "", thF = ""; auto addM = [&](const String &s1, const String &s2) { th += String(th.length() ? " | " : "") + s1; thF += String(thF.length() ? " | " : "") + s2; }; if (!isnan(n.temp)) addM("T:" + fmtTemp(n.temp), "Температура: " + fmtTemp(n.temp)); if (!isnan(n.hum)) addM("H:" + String(n.hum, 0) + "%", "Влажность: " + String(n.hum, 0) + "%"); if (!isnan(n.press)) addM("P:" + String((int)n.press), "Давление: " + fmtPress(n.press)); if (!isnan(n.light)) addM("L:" + String((int)n.light), "Освещённость: " + String((int)n.light) + " лк"); if (!isnan(n.wind)) addM("W:" + String(n.wind, 1), "Ветер: " + String(n.wind, 1) + " м/с"); if (!isnan(n.liquid)) addM("Q:" + String((int)n.liquid) + "%", "Уровень: " + String((int)n.liquid) + "%"); if (!isnan(n.gasRes)) addM("G:" + String(n.gasRes, 1), "Газ: " + String(n.gasRes, 1) + " МОм"); if (n.iaq >= 0) addM("IAQ:" + String(n.iaq), "Качество воздуха IAQ: " + String(n.iaq)); if (n.batPct > 100) addM("B:Сеть⚡", "Питание: От сети (USB)"); else if (n.batPct >= 0) addM("B:" + String(n.batPct) + "%", "АКБ: " + String(n.batPct) + "%" + (n.batVolts > 0.1f ? " (" + String(n.batVolts, 2) + "V)" : "")); if (th.length() == 0) { th = "--"; thF = "Нет данных телеметрии"; } String pkB64 = ""; if (n.hasPubKey) { char pb[64] = {0}; size_t ol = 0; mbedtls_base64_encode((uint8_t*)pb, sizeof(pb), &ol, n.pubKey, 32); pkB64 = String(pb); }
-    unsigned long agoSec = (n.lastSeenEpoch > 1700000000UL && nowUtc >= (time_t)n.lastSeenEpoch)
-                           ? (unsigned long)((uint32_t)nowUtc - n.lastSeenEpoch)
-                           : ((millis() >= n.lastSeen) ? ((millis() - n.lastSeen) / 1000UL) : 0);
-    j += "{\"id\":\"" + jsonEsc(n.id) + "\",\"imp\":" + String(n.isImported ? 1 : 0) + ",\"live\":" + String(n.lastSeen > 0 ? 1 : 0) + ",\"ts\":" + String(n.lastSeenEpoch) + ",\"name\":\"" + jsonEsc(n.shortName) + "\",\"lname\":\"" + jsonEsc(n.longName.length() > 0 ? n.longName : n.shortName) + "\",\"alias\":\"" + jsonEsc(n.aliasName) + "\",\"note\":\"" + jsonEsc(n.note) + "\",\"via\":\"" + n.via + "\",\"th\":\"" + jsonEsc(th) + "\",\"thFull\":\"" + jsonEsc(thF) + "\",\"rssi\":" + String(n.rssi) + ",\"snr\":" + String(n.snr, 1) + ",\"bat\":" + String(n.batPct) + ",\"bv\":" + String(n.batVolts, 2) + ",\"lat\":" + String(n.lat, 5) + ",\"lon\":" + String(n.lon, 5) + ",\"alt\":" + String((int)n.alt) + ",\"pki\":" + String(n.hasPubKey ? 1 : 0) + ",\"pk\":\"" + jsonEsc(pkB64) + "\",\"rl\":" + String(n.role) + ",\"hw\":" + String(n.hwModel) + ",\"hws\":\"" + jsonEsc(n.hwStr) + "\",\"fw\":\"" + jsonEsc(n.fwVer) + "\",\"hops\":" + String(n.hopsAway) + ",\"hid\":" + String(n.isHidden ? 1 : 0) + ",\"fav\":" + String(n.isFavorite ? 1 : 0) + ",\"mut\":" + String(n.isMuted ? 1 : 0) + ",\"ign\":" + String(n.isIgnored ? 1 : 0) + ",\"ago\":" + String(agoSec) + ",\"sel\":" + String(n.selectedForScreen ? 1 : 0) + ",\"zn\":" + String(n.zoneTag) + ",\"br\":" + String(n.bridgeMode) + "}"; }
+    std::vector<size_t> ord;
+    ord.reserve(state.loraNodes.size());
+    for (size_t i = 0; i < state.loraNodes.size(); i++) ord.push_back(i);
+
+    for (size_t k = 0; k < ord.size(); k++) {
+      if (k > 0) j += ",";
+      const auto &n = state.loraNodes.at(ord[k]);
+      String th = "";
+      if (!isnan(n.temp)) th += "T:" + fmtTemp(n.temp) + " ";
+      if (!isnan(n.hum)) th += "H:" + String(n.hum, 0) + "% ";
+      if (!isnan(n.press)) th += "P:" + String((int)n.press) + " ";
+      if (n.co2 > 0) th += "CO2:" + String(n.co2) + " ";
+      if (n.pm25 >= 0) th += "PM2.5:" + String(n.pm25) + " ";
+      if (n.batPct > 100) th += "B:Сеть";
+      else if (n.batPct >= 0) th += "B:" + String(n.batPct) + "%";
+      th.trim(); if (th.length() == 0) th = "--";
+      unsigned long agoSec = (n.via == "IP" && n.lastSeen > 0 && millis() >= n.lastSeen)
+                             ? ((millis() - n.lastSeen) / 1000UL)
+                             : ((n.lastSeenEpoch > 1700000000UL && nowUtc >= (time_t)n.lastSeenEpoch)
+                                ? (unsigned long)((uint32_t)nowUtc - n.lastSeenEpoch)
+                                : ((millis() >= n.lastSeen) ? ((millis() - n.lastSeen) / 1000UL) : 0));
+      char pkB64[64] = {0}; size_t pkOutL = 0;
+      if (n.hasPubKey) mbedtls_base64_encode((uint8_t*)pkB64, sizeof(pkB64), &pkOutL, n.pubKey, SZ_32);
+      j += "{\"id\":\"" + jsonEsc(n.id) + "\",\"imp\":" + String(n.isImported ? 1 : 0) + ",\"live\":" + String(n.lastSeen > 0 ? 1 : 0) + ",\"ts\":" + String(n.lastSeenEpoch) + ",\"name\":\"" + jsonEsc(n.shortName) + "\",\"lname\":\"" + jsonEsc(n.longName.length() > 0 ? n.longName : n.shortName) + "\",\"alias\":\"" + jsonEsc(n.aliasName) + "\",\"note\":\"" + jsonEsc(n.note) + "\",\"via\":\"" + n.via + "\",\"th\":\"" + jsonEsc(th) + "\",\"rssi\":" + String(n.rssi) + ",\"snr\":" + String(n.snr, 1) + ",\"bat\":" + String(n.batPct) + ",\"bv\":" + String(n.batVolts, 2) + ",\"lat\":" + String(n.lat, 5) + ",\"lon\":" + String(n.lon, 5) + ",\"alt\":" + String((int)n.alt) + ",\"pki\":" + String(n.hasPubKey ? 1 : 0) + ",\"pk\":\"" + String(pkB64) + "\",\"rl\":" + String(n.role) + ",\"hw\":" + String(n.hwModel) + ",\"hops\":" + String(n.hopsAway) + ",\"hid\":" + String(n.isHidden ? 1 : 0) + ",\"fav\":" + String(n.isFavorite ? 1 : 0) + ",\"mut\":" + String(n.isMuted ? 1 : 0) + ",\"ign\":" + String(n.isIgnored ? 1 : 0) + ",\"ago\":" + String(agoSec) + ",\"sel\":" + String(n.selectedForScreen ? 1 : 0) + ",\"zn\":" + String(n.zoneTag) + ",\"br\":" + String(n.bridgeMode) + "}";
+    }
     j += "],\"rxLog\":[";
     for (size_t i = 0; i < state.loraRxLog.size(); i++) { if (i > 0) j += ","; j += "\"" + jsonEsc(state.loraRxLog.at(i)) + "\""; }
     j += "],\"txLog\":[";
@@ -2691,26 +3342,43 @@ void initWebServer() {
     j += "]}";
     server.send(200, "application/json; charset=utf-8", j);
   });
+
   server.on("/api/clear_log", HTTP_GET, []() { state.loraRxLog.clear(); state.loraTxLog.clear(); server.send(200, "text/plain", "OK"); });
   server.on("/api/syslogs", HTTP_GET, []() { String out = "=== SYS INFO: IP=" + state.ipAddress + " | FreeHeap=" + String(ESP.getFreeHeap()) + " | LoRaRX=" + String(state.loraRxCount) + " LoRaTX=" + String(state.loraTxCount) + " ===\n"; for (size_t i = 0; i < state.sysLogs.size(); i++) out += state.sysLogs.at(i) + "\n"; server.send(200, "text/plain; charset=utf-8", out); });
   server.on("/api/clear_syslogs", HTTP_GET, []() { state.sysLogs.clear(); rtcSavedLogCnt = 0; prefs.begin("mesh_ai_hub", false); prefs.remove("l_logs"); prefs.end(); server.send(200, "text/plain", "OK"); });
   server.on("/api/save", HTTP_POST, []() {
     String rawBody = server.arg("plain");
+    cfg.cleanBootMode = false;
+    applyJsonConfigString(rawBody);
+    server.send(200, "text/plain", "OK");
+  });
+}
+
+void applyJsonConfigString(const String &rawBody) {
     auto findJsonVal = [&](const String &k, bool &found) -> String {
+
       found = false;
-      String pat = "\"" + k + "\":\"";
+      String pat = "\"" + k + "\":";
       int i = rawBody.indexOf(pat);
       if (i < 0) { if (server.hasArg(k)) { found = true; return server.arg(k); } return ""; }
       found = true; i += pat.length();
-      String res = "";
-      while (i < (int)rawBody.length()) {
-        char c = rawBody[i++];
-        if (c == '\\' && i < (int)rawBody.length()) { char n = rawBody[i++]; if (n == 'n') res += '\n'; else if (n != 'r') res += n; }
-        else if (c == '"') break;
-        else res += c;
+      while (i < (int)rawBody.length() && rawBody[i] == ' ') i++;
+      if (i < (int)rawBody.length() && rawBody[i] == '"') {
+        i++;
+        String res = "";
+        while (i < (int)rawBody.length()) {
+          char c = rawBody[i++];
+          if (c == '\\' && i < (int)rawBody.length()) { char n = rawBody[i++]; if (n == 'n') res += '\n'; else if (n != 'r') res += n; }
+          else if (c == '"') break;
+          else res += c;
+        }
+        return res;
       }
-      return res;
+      int e = i;
+      while (e < (int)rawBody.length() && rawBody[e] != ',' && rawBody[e] != '}' && rawBody[e] != ' ') e++;
+      return rawBody.substring(i, e);
     };
+
     struct BodyHelper {
       decltype(findJsonVal) &fn;
       bool hasArg(const String &k) { bool f = false; fn(k, f); return f; }
@@ -2726,6 +3394,7 @@ void initWebServer() {
     if (server.hasArg("extDispColors")) cfg.extDispColors = server.arg("extDispColors").toInt();
     if (server.hasArg("mapCropShape")) cfg.mapCropShape = server.arg("mapCropShape").toInt();
     if (server.hasArg("mapSnapZoom")) cfg.mapSnapZoom = server.arg("mapSnapZoom").toInt();
+    if (server.hasArg("mapSnapScaleM")) cfg.mapSnapScaleM = server.arg("mapSnapScaleM").toInt();
     if (server.hasArg("wifiSlideEnabled")) cfg.wifiSlideEnabled = (server.arg("wifiSlideEnabled") == "1");
     if (server.hasArg("batSlideEnabled")) cfg.batSlideEnabled = (server.arg("batSlideEnabled") == "1");
     if (server.hasArg("nodesListSlideEnabled")) cfg.nodesListSlideEnabled = (server.arg("nodesListSlideEnabled") == "1");
@@ -2764,9 +3433,9 @@ void initWebServer() {
     if (server.hasArg("gpsRxPin")) cfg.gpsRxPin = server.arg("gpsRxPin").toInt();
     if (server.hasArg("gpsTxPin")) cfg.gpsTxPin = server.arg("gpsTxPin").toInt();
     if (server.hasArg("coordSource")) cfg.coordSource = server.arg("coordSource").toInt();
-    if (server.hasArg("fixedLat")) cfg.fixedLat = server.arg("fixedLat").toDouble();
-    if (server.hasArg("fixedLon")) cfg.fixedLon = server.arg("fixedLon").toDouble();
-    if (server.hasArg("fixedAlt")) { cfg.fixedAlt = server.arg("fixedAlt").toFloat(); state.curAlt = cfg.fixedAlt; }
+    if (server.hasArg("fixedLat")) { String la = server.arg("fixedLat"); la.replace(",", "."); cfg.fixedLat = la.toDouble(); if (cfg.coordSource == 2 || !state.gpsHasFix) state.curLat = cfg.fixedLat; }
+    if (server.hasArg("fixedLon")) { String lo = server.arg("fixedLon"); lo.replace(",", "."); cfg.fixedLon = lo.toDouble(); if (cfg.coordSource == 2 || !state.gpsHasFix) state.curLon = cfg.fixedLon; }
+    if (server.hasArg("fixedAlt")) { String al = server.arg("fixedAlt"); al.replace(",", "."); cfg.fixedAlt = al.toFloat(); state.curAlt = cfg.fixedAlt; }
     if (server.hasArg("sensorBaroModel")) cfg.sensorBaroModel = server.arg("sensorBaroModel").toInt();
     if (server.hasArg("sensorHumModel")) cfg.sensorHumModel = server.arg("sensorHumModel").toInt();
     if (server.hasArg("sensorLightModel")) cfg.sensorLightModel = server.arg("sensorLightModel").toInt();
@@ -2858,6 +3527,11 @@ void initWebServer() {
     if (server.hasArg("extDispRst")) cfg.extDispRst = server.arg("extDispRst").toInt();
     if (server.hasArg("extDispBl")) cfg.extDispBl = server.arg("extDispBl").toInt();
     if (server.hasArg("btnPin")) cfg.btnPin = server.arg("btnPin").toInt();
+    if (server.hasArg("btn5Mode")) cfg.btn5Mode = (server.arg("btn5Mode") == "1");
+    if (server.hasArg("prgExtPin")) cfg.prgExtPin = server.arg("prgExtPin").toInt();
+    if (server.hasArg("menuBtnPin")) cfg.menuBtnPin = server.arg("menuBtnPin").toInt();
+    if (server.hasArg("upBtnPin")) cfg.upBtnPin = server.arg("upBtnPin").toInt();
+    if (server.hasArg("downBtnPin")) cfg.downBtnPin = server.arg("downBtnPin").toInt();
     if (server.hasArg("launcherBtnPin")) cfg.launcherBtnPin = server.arg("launcherBtnPin").toInt();
     if (server.hasArg("launcherScreenEnabled")) cfg.launcherScreenEnabled = (server.arg("launcherScreenEnabled") == "1");
     if (server.hasArg("touchType")) cfg.touchType = server.arg("touchType").toInt();
@@ -2920,13 +3594,78 @@ void initWebServer() {
     if (server.hasArg("i2sLrcPin")) cfg.i2sLrcPin = server.arg("i2sLrcPin").toInt();
     if (server.hasArg("i2sDinPin")) cfg.i2sDinPin = server.arg("i2sDinPin").toInt();
     if (server.hasArg("audioVolPct")) cfg.audioVolPct = server.arg("audioVolPct").toInt();
+    if (server.hasArg("volAlarmPct")) cfg.volAlarmPct = constrain(server.arg("volAlarmPct").toInt(), 0, 100);
+    if (server.hasArg("volSysPct")) cfg.volSysPct = constrain(server.arg("volSysPct").toInt(), 0, 100);
+    if (server.hasArg("volAiPct")) cfg.volAiPct = constrain(server.arg("volAiPct").toInt(), 0, 100);
+    if (server.hasArg("volMusicPct")) cfg.volMusicPct = constrain(server.arg("volMusicPct").toInt(), 0, 100);
     if (server.hasArg("sdCsPin")) cfg.sdCsPin = server.arg("sdCsPin").toInt();
     if (server.hasArg("netWeatherSlideEnabled")) cfg.netWeatherSlideEnabled = (server.arg("netWeatherSlideEnabled") == "1");
     if (server.hasArg("radarMapBg")) cfg.radarMapBg = (server.arg("radarMapBg") == "1");
-    if (server.hasArg("netWeatherSlideEnabled")) cfg.netWeatherSlideEnabled = (server.arg("netWeatherSlideEnabled") == "1");
-    if (server.hasArg("radarMapBg")) cfg.radarMapBg = (server.arg("radarMapBg") == "1");
+    if (server.hasArg("dtnKeepDays")) cfg.dtnKeepDays = constrain(server.arg("dtnKeepDays").toInt(), 0, 1095);
+    if (server.hasArg("dtnAutoSyncMeet")) cfg.dtnAutoSyncMeet = (server.arg("dtnAutoSyncMeet") == "1");
+    if (server.hasArg("mqtt2Enabled")) cfg.mqtt2Enabled = (server.arg("mqtt2Enabled") == "1");
+    if (server.hasArg("mqtt2BridgeLora")) cfg.mqtt2BridgeLora = (server.arg("mqtt2BridgeLora") == "1");
+    if (server.hasArg("mqtt2Server")) strlcpy(cfg.mqtt2Server, server.arg("mqtt2Server").c_str(), sizeof(cfg.mqtt2Server));
+    if (server.hasArg("mqtt2Port")) cfg.mqtt2Port = server.arg("mqtt2Port").toInt();
+    if (server.hasArg("mqtt2User")) strlcpy(cfg.mqtt2User, server.arg("mqtt2User").c_str(), sizeof(cfg.mqtt2User));
+    if (server.hasArg("mqtt2Pass")) strlcpy(cfg.mqtt2Pass, server.arg("mqtt2Pass").c_str(), sizeof(cfg.mqtt2Pass));
+    if (server.hasArg("mqtt2Topic")) strlcpy(cfg.mqtt2Topic, server.arg("mqtt2Topic").c_str(), sizeof(cfg.mqtt2Topic));
+    if (server.hasArg("mqtt3Mode")) cfg.mqtt3Mode = server.arg("mqtt3Mode").toInt();
+    if (server.hasArg("mqtt3BridgeLora")) cfg.mqtt3BridgeLora = (server.arg("mqtt3BridgeLora") == "1");
+    if (server.hasArg("mqtt3FailoverPrimary")) cfg.mqtt3FailoverPrimary = (server.arg("mqtt3FailoverPrimary") == "1");
+    if (server.hasArg("mqtt3Server")) strlcpy(cfg.mqtt3Server, server.arg("mqtt3Server").c_str(), sizeof(cfg.mqtt3Server));
+    if (server.hasArg("mqtt3Port")) cfg.mqtt3Port = server.arg("mqtt3Port").toInt();
+    if (server.hasArg("mqtt3User")) strlcpy(cfg.mqtt3User, server.arg("mqtt3User").c_str(), sizeof(cfg.mqtt3User));
+    if (server.hasArg("mqtt3Pass")) strlcpy(cfg.mqtt3Pass, server.arg("mqtt3Pass").c_str(), sizeof(cfg.mqtt3Pass));
+    if (server.hasArg("mqtt3Topic")) strlcpy(cfg.mqtt3Topic, server.arg("mqtt3Topic").c_str(), sizeof(cfg.mqtt3Topic));
+    if (server.hasArg("wiredNetMode")) cfg.wiredNetMode = server.arg("wiredNetMode").toInt();
+    if (server.hasArg("ethCsPin")) cfg.ethCsPin = server.arg("ethCsPin").toInt();
+    if (server.hasArg("ethIntPin")) cfg.ethIntPin = server.arg("ethIntPin").toInt();
+    if (server.hasArg("ethRstPin")) cfg.ethRstPin = server.arg("ethRstPin").toInt();
+    if (server.hasArg("usbNetMode")) cfg.usbNetMode = server.arg("usbNetMode").toInt();
+    if (server.hasArg("lora1ChipType")) { cfg.lora1ChipType = server.arg("lora1ChipType").toInt(); cfg.loraEnabled = (cfg.lora1ChipType > 0); }
+    if (server.hasArg("lora2ChipType")) { cfg.lora2ChipType = server.arg("lora2ChipType").toInt(); cfg.lora2Enabled = (cfg.lora2ChipType > 0); }
+    if (server.hasArg("lora2Role")) cfg.lora2Role = server.arg("lora2Role").toInt();
+    if (server.hasArg("lora2Rebroadcast")) cfg.lora2Rebroadcast = server.arg("lora2Rebroadcast").toInt();
+    if (server.hasArg("lora2BeaconSec")) cfg.lora2BeaconSec = server.arg("lora2BeaconSec").toInt();
+    if (server.hasArg("lora2PosSec")) cfg.lora2PosSec = server.arg("lora2PosSec").toInt();
+    if (server.hasArg("lora2TelMin")) cfg.lora2TelMin = server.arg("lora2TelMin").toInt();
+    if (server.hasArg("lora2Enabled")) cfg.lora2Enabled = (server.arg("lora2Enabled") == "1");
+    if (server.hasArg("lora2ChanName")) strlcpy(cfg.lora2ChanName, server.arg("lora2ChanName").c_str(), sizeof(cfg.lora2ChanName));
+    if (server.hasArg("lora2ChanPsk")) strlcpy(cfg.lora2ChanPsk, server.arg("lora2ChanPsk").c_str(), sizeof(cfg.lora2ChanPsk));
+    if (server.hasArg("lora2ChanUplink")) cfg.lora2ChanUplink = (server.arg("lora2ChanUplink") == "1");
+    if (server.hasArg("lora2ChanDownlink")) cfg.lora2ChanDownlink = (server.arg("lora2ChanDownlink") == "1");
+    if (server.hasArg("lora2OkToMqtt")) cfg.lora2OkToMqtt = (server.arg("lora2OkToMqtt") == "1");
+    if (server.hasArg("lora2TxEnabled")) cfg.lora2TxEnabled = (server.arg("lora2TxEnabled") == "1");
+    if (server.hasArg("lora2UseLdo")) cfg.lora2UseLdo = (server.arg("lora2UseLdo") == "1");
+    if (server.hasArg("loraDualBridge")) cfg.loraDualBridge = (server.arg("loraDualBridge") == "1");
+    if (server.hasArg("lora2ChipType")) cfg.lora2ChipType = server.arg("lora2ChipType").toInt();
+    if (server.hasArg("lora2Freq")) { String f2 = server.arg("lora2Freq"); f2.replace(",", "."); cfg.lora2Freq = f2.toFloat(); }
+    if (server.hasArg("lora2FreqOffset")) { String fo2 = server.arg("lora2FreqOffset"); fo2.replace(",", "."); cfg.lora2FreqOffset = fo2.toFloat(); }
+    if (server.hasArg("lora2ChanNum")) cfg.lora2ChanNum = server.arg("lora2ChanNum").toInt();
+    if (server.hasArg("lora2CustomModem")) cfg.lora2CustomModem = (server.arg("lora2CustomModem") == "1");
+    if (server.hasArg("lora2ModemPreset")) cfg.lora2ModemPreset = server.arg("lora2ModemPreset").toInt();
+    if (server.hasArg("lora2Bw")) cfg.lora2Bw = server.arg("lora2Bw").toFloat();
+    if (server.hasArg("lora2Sf")) cfg.lora2Sf = server.arg("lora2Sf").toInt();
+    if (server.hasArg("lora2Cr")) cfg.lora2Cr = server.arg("lora2Cr").toInt();
+    if (server.hasArg("lora2TxPower")) cfg.lora2TxPower = server.arg("lora2TxPower").toInt();
+    if (server.hasArg("lora2Tcxo")) cfg.lora2Tcxo = server.arg("lora2Tcxo").toInt();
+    if (server.hasArg("lora2RxBoost")) cfg.lora2RxBoost = server.arg("lora2RxBoost").toInt();
+    if (server.hasArg("lora2Ldro")) cfg.lora2Ldro = server.arg("lora2Ldro").toInt();
+    if (server.hasArg("lora2CsPin")) cfg.lora2CsPin = server.arg("lora2CsPin").toInt();
+    if (server.hasArg("lora2Dio1Pin")) cfg.lora2Dio1Pin = server.arg("lora2Dio1Pin").toInt();
+    if (server.hasArg("lora2RstPin")) cfg.lora2RstPin = server.arg("lora2RstPin").toInt();
+    if (server.hasArg("lora2BusyPin")) cfg.lora2BusyPin = server.arg("lora2BusyPin").toInt();
+    if (server.hasArg("lora2SckPin")) cfg.lora2SckPin = server.arg("lora2SckPin").toInt();
+    if (server.hasArg("lora2MisoPin")) cfg.lora2MisoPin = server.arg("lora2MisoPin").toInt();
+    if (server.hasArg("lora2MosiPin")) cfg.lora2MosiPin = server.arg("lora2MosiPin").toInt();
+    if (server.hasArg("lora2FemPwrPin")) cfg.lora2FemPwrPin = server.arg("lora2FemPwrPin").toInt();
+    if (server.hasArg("lora2FemCsdPin")) cfg.lora2FemCsdPin = server.arg("lora2FemCsdPin").toInt();
+    if (server.hasArg("lora2FemRxPin")) cfg.lora2FemRxPin = server.arg("lora2FemRxPin").toInt();
+    if (server.hasArg("lora2FemTxPin")) cfg.lora2FemTxPin = server.arg("lora2FemTxPin").toInt();
     if (server.hasArg("analogClockScreenEnabled")) cfg.analogClockScreenEnabled = (server.arg("analogClockScreenEnabled") == "1");
     if (server.hasArg("analogSecHand")) cfg.analogSecHand = (server.arg("analogSecHand") == "1");
+    if (server.hasArg("analogSkin")) cfg.analogSkin = server.arg("analogSkin").toInt();
     if (server.hasArg("analogShape")) cfg.analogShape = server.arg("analogShape").toInt();
     if (server.hasArg("analogBoxPos")) cfg.analogBoxPos = server.arg("analogBoxPos").toInt();
     if (server.hasArg("analogTopFmt")) cfg.analogTopFmt = server.arg("analogTopFmt").toInt();
@@ -3061,14 +3800,44 @@ void initWebServer() {
     bool noReb = (server.arg("noreboot") == "1");
     #undef server
     saveConfig();
-    if (noReb) {
-      initSensorsAndGps();
-      applyDisplayBrightness();
+    saveSelectedLoraIds();
+    saveNodeDb(true);
+    fs::FS* fs = getFlashFs();
+    if (fs) {
+      File cf = fs->open("/config.json", FILE_WRITE);
+      if (cf) { cf.print(rawBody); cf.close(); }
     }
+
+    if (noReb) {
+      if (i2cMutex != nullptr) xSemaphoreTake(i2cMutex, pdMS_TO_TICKS(100));
+      initSensorsAndGps();
+      if (intOled != nullptr && cfg.internalOledEnabled) {
+        intOled->begin();
+        intOled->enableUTF8Print();
+        intOled->setPowerSave(0);
+      }
+      if (i2cMutex != nullptr) xSemaphoreGive(i2cMutex);
+      applyDisplayBrightness();
+      initNtpService();
+      if (mqttNetClient.connected()) mqttNetClient.stop();
+      if (mqttNetClient2.connected()) mqttNetClient2.stop();
+      if (mqttNetClient3.connected()) mqttNetClient3.stop();
+      state.mqttConnected = false; state.mqtt2Connected = false; state.mqtt3Connected = false;
+    }
+
     rebuildCarousel();
     state.brightnessDirty = true;
-    server.send(200, "text/plain", "OK");
-    if (!noReb) state.rebootAtMs = millis() + 800UL;
+    if (!noReb) state.rebootAtMs = millis() + 1200UL;
+}
+
+void registerExtraRoutes() {
+  server.on("/api/cfg_backup", HTTP_GET, []() {
+    fs::FS* fs = getFlashFs();
+    if (fs && fs->exists("/config.json")) {
+      File cf = fs->open("/config.json", FILE_READ);
+      if (cf) { server.streamFile(cf, "application/json"); cf.close(); return; }
+    }
+    server.send(200, "application/json", "{}");
   });
 
   server.on("/api/mods", HTTP_GET, []() {
@@ -3145,6 +3914,7 @@ void initWebServer() {
       nd.selectedForScreen = true; state.loraNodes.push_back(nd);
     }
     saveSelectedLoraIds();
+    saveNodeDb(true);
     rebuildCarousel();
     server.send(200, "text/plain", "OK");
   });
@@ -3164,7 +3934,8 @@ void initWebServer() {
     String ip = server.arg("ip");
     int minV = constrain(server.hasArg("min") ? server.arg("min").toInt() : cfg.ipAutoPollMin, 1, 99);
     bool isProbe = (server.arg("probe") == "1");
-    server.send(200, "application/json; charset=utf-8", runSingleIpSensorPoll(ip, minV, isProbe, !isProbe));
+    bool hasQ = server.hasArg("q");
+    server.send(200, "application/json; charset=utf-8", runSingleIpSensorPoll(ip, minV, isProbe, !isProbe || hasQ));
   });
 
   static uint32_t lastWantCfgId = 0;
@@ -3175,7 +3946,11 @@ void initWebServer() {
     while (i < len) {
       uint32_t tag = pbReadVarint(u, len, i), f = tag >> 3, w = tag & 7;
       if (w == 0) { uint32_t v = pbReadVarint(u, len, i); if (f == 3) { lastWantCfgId = v; fromRadioPending = true; } }
-      else if (w == 2) i += pbReadVarint(u, len, i); else if (w == 5) i += 4; else if (w == 1) i += 8; else break;
+      else if (w == 2) {
+        uint32_t l = pbReadVarint(u, len, i);
+        if (f == 1 && l > 4) fromRadioPending = true;
+        i += l;
+      } else if (w == 5) i += 4; else if (w == 1) i += 8; else break;
     }
     server.send(200, "application/x-protobuf", "");
   });
@@ -3270,7 +4045,7 @@ void initWebServer() {
           uint8_t rl = (uint8_t)gN(obj, "rl"), hw = (uint8_t)gN(obj, "hw");
           if (rl > 0) n.role = rl; if (hw > 0) n.hwModel = hw;
           if (isLiveIp) {
-            prefs.begin("mesh_ai_hub", true);
+            prefs.begin("mesh_nodes", true);
             String exSn = prefs.getString(nvsNodeKey("sn_", id).c_str(), "");
             String exAl = prefs.getString(nvsNodeKey("al_", id).c_str(), "");
             uint8_t exRl = prefs.getUChar(nvsNodeKey("rl_", id).c_str(), 0);
@@ -3278,7 +4053,7 @@ void initWebServer() {
             if (sn.length() == 0 && exSn.length() > 0) n.shortName = utf8Trunc4(exSn);
             if (al.length() == 0 && exAl.length() > 0) n.aliasName = exAl;
             if (exRl > 0) n.role = exRl;
-            prefs.begin("mesh_ai_hub", false);
+            prefs.begin("mesh_nodes", false);
             if (n.shortName.length() > 0) prefs.putString(nvsNodeKey("sn_", id).c_str(), n.shortName);
             if (n.longName.length() > 0) prefs.putString(nvsNodeKey("ln_", id).c_str(), n.longName);
             if (n.aliasName.length() > 0) prefs.putString(nvsNodeKey("al_", id).c_str(), n.aliasName);
@@ -3299,14 +4074,29 @@ void initWebServer() {
   server.on("/api/chat", HTTP_GET, []() {
     String mode = server.arg("mode");
     String msg = server.arg("msg");
-    String toId = server.hasArg("to") ? server.arg("to") : "broadcast";
+    String toId = (server.hasArg("to") && server.arg("to").length() > 0) ? server.arg("to") : String("broadcast");
     if (msg.length() > 0) {
-      addChatMessage(toId == "broadcast" ? "ВЫ" : ("ВЫ -> " + toId), msg, false);
+      addChatMessage("ВЫ", msg, false, 0, toId);
       if (mode == "ai") askKoboldAi(msg);
       else sendLoraTextMessage(msg, toId);
     }
     server.send(200, "text/plain", "OK");
   });
+  server.on("/api/chat_op", HTTP_GET, []() {
+    String op = server.arg("op");
+    uint32_t id = (uint32_t)strtoul(server.arg("id").c_str(), nullptr, 10);
+    if (op == "del" && id > 0) {
+      for (auto it = state.chatHistory.begin(); it != state.chatHistory.end(); ) {
+        if (it->msgId == id) it = state.chatHistory.erase(it); else ++it;
+      }
+    } else if (op == "react" && id > 0) {
+      String em = server.arg("em"), toId = server.hasArg("to") ? server.arg("to") : String("broadcast");
+      addChatReaction(id, em);
+      sendLoraTextMessage(em, toId, id, true);
+    }
+    server.send(200, "text/plain", "OK");
+  });
+
   server.on("/api/face", HTTP_GET, []() {
     if (server.hasArg("emo")) cfg.mascotEmotion = server.arg("emo").toInt();
     if (server.hasArg("phrase")) state.facePhraseRuntime = server.arg("phrase");
@@ -3348,11 +4138,29 @@ void initWebServer() {
   server.on("/api/wifi_del", HTTP_GET, []() { if (server.hasArg("s")) deleteWifiEntry(server.arg("s")); server.send(200, "text/plain", "OK"); });
   server.on("/api/wifi_wps", HTTP_GET, []() { extern void startWpsPbc(); startWpsPbc(); server.send(200, "text/plain", state.wpsStatus); });
   server.on("/api/wifi_wps_st", HTTP_GET, []() { server.send(200, "application/json", "{\"act\":" + String(state.wpsActive ? 1 : 0) + ",\"st\":\"" + jsonEsc(state.wpsStatus) + "\",\"p\":\"" + jsonEsc(state.wpsFoundPass) + "\"}"); });
+  server.on("/api/dial_bg", HTTP_POST, []() {
+    String hx = server.arg("plain");
+    fs::FS* fs = getFlashFs();
+    if (hx.length() >= 23040 && fs) {
+      if (!fs->exists("/faces")) fs->mkdir("/faces");
+      File bf = fs->open("/faces/dial_bg.bin", FILE_WRITE);
+      if (bf) {
+        size_t bLen = hx.length() / 2;
+        for (size_t i = 0; i < bLen; i++) {
+          uint8_t b = (uint8_t)strtoul(hx.substring(i * 2, i * 2 + 2).c_str(), nullptr, 16);
+          bf.write(&b, 1);
+        }
+        bf.close();
+      }
+    }
+    server.send(200, "text/plain", "OK");
+  });
   server.on("/api/map_tile", HTTP_POST, []() {
     String hx = server.arg("plain");
-    if (hx.length() >= 736 && LittleFS.begin(true)) {
-      if (!LittleFS.exists("/maps")) LittleFS.mkdir("/maps");
-      File mf = LittleFS.open("/maps/tile.bin", FILE_WRITE);
+    fs::FS* fs = getFlashFs();
+    if (hx.length() >= 736 && fs) {
+      if (!fs->exists("/maps")) fs->mkdir("/maps");
+      File mf = fs->open("/maps/tile.bin", FILE_WRITE);
       if (mf) {
         size_t bLen = hx.length() / 2;
         for (size_t i = 0; i < bLen; i++) {
@@ -3364,6 +4172,7 @@ void initWebServer() {
     }
     server.send(200, "text/plain", "OK");
   });
+
   server.on("/api/map_snap", HTTP_GET, []() {
     if (server.hasArg("lat")) { cfg.mapSnapLat = server.arg("lat").toDouble(); cfg.fixedLat = cfg.mapSnapLat; if (!state.gpsHasFix) state.curLat = cfg.fixedLat; }
     if (server.hasArg("lon")) { cfg.mapSnapLon = server.arg("lon").toDouble(); cfg.fixedLon = cfg.mapSnapLon; if (!state.gpsHasFix) state.curLon = cfg.fixedLon; }
@@ -3425,6 +4234,55 @@ void initWebServer() {
     File f = fs->open(fn, FILE_READ);
     server.streamFile(f, ct); f.close();
   });
+  server.on("/api/spool_repost", HTTP_GET, []() {
+    String drv = server.arg("drv"), fn = server.arg("f"), ch = server.arg("ch");
+    int targetIdx = server.arg("idx").toInt();
+    if (!fn.startsWith("/")) fn = "/" + fn;
+    fs::FS *fs = getDiskFs(drv);
+    if (!fs || !fs->exists(fn)) { server.send(404, "text/plain; charset=utf-8", "Файл не найден"); return; }
+    File f = fs->open(fn, FILE_READ);
+    std::vector<String> lines; int cur = 0; bool ok = false;
+    while (f && f.available()) {
+      String ln = f.readStringUntil('\n'); ln.trim();
+      if (!ln.startsWith("{")) continue;
+      if (cur == targetIdx) {
+        auto gS = [&](const char* k) -> String {
+          String key = "\"" + String(k) + "\":\""; int i = ln.indexOf(key); if (i < 0) return "";
+          i += key.length(); int e = ln.indexOf("\"", i); return (e > i) ? ln.substring(i, e) : "";
+        };
+        int ti = ln.indexOf("\"ts\":"); uint32_t ts = (ti > 0) ? (uint32_t)ln.substring(ti + 5).toInt() : 0;
+        String origDt = (ts > 1700000000UL) ? formatTimeHMS((time_t)ts + cfg.gmtOffsetSec) : "";
+        String txt = gS("txt"), from = gS("from"), to = gS("to"), b64 = gS("b64");
+        if (ch == "lora" && txt.length() > 0) {
+          String air = "[" + origDt + " " + from + "] " + txt;
+          sendLoraTextMessage(air, (to.startsWith("!") && to != getOwnNodeId()) ? to : "broadcast");
+          ln.replace("\"sl\":0", "\"sl\":1"); ok = true;
+        } else if ((ch == "mq1" || ch == "mq2" || ch == "mq3") && b64.length() > 8) {
+          uint8_t raw[SZ_256]; size_t rLen = 0;
+          if (mbedtls_base64_decode(raw, sizeof(raw), &rLen, (const uint8_t*)b64.c_str(), b64.length()) == 0 && rLen > 0) {
+            String chName = (strlen(cfg.loraChanName) > 0) ? String(cfg.loraChanName) : String("LongFast");
+            String subT = "2/e/" + chName + "/" + getOwnNodeId();
+            if (ch == "mq1" && mqttPublishRawTo(mqttNetClient, cfg.mqttTopic, subT, raw, rLen)) { ln.replace("\"s1\":0", "\"s1\":1"); ok = true; }
+            if (ch == "mq2" && mqttPublishRawTo(mqttNetClient2, cfg.mqtt2Topic, subT, raw, rLen)) { ln.replace("\"s2\":0", "\"s2\":1"); ok = true; }
+            if (ch == "mq3" && cfg.mqtt3Mode == 1 && mqttPublishRawTo(mqttNetClient3, cfg.mqtt3Topic, subT, raw, rLen)) { ln.replace("\"s3\":0", "\"s3\":1"); ok = true; }
+            if (ch == "mq3" && localMqttSrvStarted) { publishToLocalBrokerClients(String(cfg.mqttTopic) + "/" + subT, raw, rLen); ln.replace("\"s3\":0", "\"s3\":1"); ok = true; }
+          }
+        }
+        int ri = ln.indexOf("\"rep\":");
+        if (ok && ri > 0) {
+          int oldRep = ln.substring(ri + 6).toInt();
+          ln = ln.substring(0, ri + 6) + String(oldRep + 1) + "}";
+        }
+      }
+      lines.push_back(ln); cur++;
+    }
+    if (f) f.close();
+    if (ok) {
+      File fw = fs->open(fn, FILE_WRITE);
+      if (fw) { for (const auto &l : lines) fw.println(l); fw.close(); }
+    }
+    server.send(200, "text/plain; charset=utf-8", ok ? "Повторно отправлено!" : "Канал оффлайн или пакет пуст");
+  });
   server.on("/api/fs_op", HTTP_GET, []() {
     String op = server.arg("op"), drv = server.arg("drv"), p = server.arg("p");
     if (!p.startsWith("/")) p = "/" + p;
@@ -3462,9 +4320,10 @@ void initWebServer() {
     String id = server.arg("id");
     for (auto &n : state.loraNodes) {
       if (n.id == id) {
-        prefs.begin("mesh_ai_hub", false);
+        prefs.begin("mesh_nodes", false);
         if (server.hasArg("sn") && server.arg("sn").length() > 0) { n.shortName = utf8Trunc4(server.arg("sn")); prefs.putString(nvsNodeKey("sn_", id).c_str(), n.shortName); }
-        if (server.hasArg("alias")) { n.aliasName = server.arg("alias"); prefs.putString(nvsNodeKey("al_", id).c_str(), n.aliasName); }
+        if (server.hasArg("alias")) { n.aliasName = server.arg("alias"); if (n.via == "IP") n.longName = n.aliasName; prefs.putString(nvsNodeKey("al_", id).c_str(), n.aliasName); }
+        if (server.hasArg("rl")) n.role = server.arg("rl").toInt();
         prefs.putUChar(nvsNodeKey("rl_", id).c_str(), n.role);
         if (server.hasArg("note")) { n.note = server.arg("note").substring(0, 255); prefs.putString(("nt_" + id).c_str(), n.note); }
         if (server.hasArg("zn")) { n.zoneTag = server.arg("zn").toInt(); prefs.putUChar(("zn_" + id).c_str(), n.zoneTag); }
@@ -3481,6 +4340,8 @@ void initWebServer() {
 
   server.begin();
 }
-void handleWebServer() { server.handleClient(); }
+void handleWebServer() {
+  server.handleClient();
+}
 #endif
 

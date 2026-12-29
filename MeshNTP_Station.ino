@@ -116,7 +116,17 @@ void startManualApMode() {
 }
 
 void setupWifi() {
+  if (!state.hasHwWifi) { state.ipAddress = "NO HW WIFI"; return; }
   WiFi.persistent(false);
+  if (cfg.cleanBootMode && strlen(cfg.wifiSsid) == 0) {
+    WiFi.mode(WIFI_AP);
+    delay(100);
+    String setupAp = "Mesh_Setup_" + String(cfg.nodeShortName);
+    WiFi.softAP(setupAp.c_str());
+    state.ipAddress = WiFi.softAPIP().toString() + " (Setup)";
+    addSysLog("WIFI", "Чистый старт AP [" + setupAp + "]: " + state.ipAddress);
+    return;
+  }
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
   WiFi.setTxPower(WIFI_POWER_19_5dBm);
@@ -152,13 +162,32 @@ void setupWifi() {
 BLEServer* pBleSrv = nullptr;
 BLECharacteristic* pBleTxChar = nullptr;
 
+void switchCleanBootRadio() {
+  uint8_t nextM = (cfg.radio24Mode == 0) ? 1 : 0;
+  if (nextM == 0 && !state.hasHwWifi) nextM = 1;
+  if (nextM == 1 && !state.hasHwBle) nextM = 0;
+  cfg.radio24Mode = nextM;
+  cfg.cleanSelIdx = nextM;
+  saveConfig();
+  addSysLog("CLEAN", String("Переключение канала: ") + (nextM == 0 ? "Wi-Fi AP" : "BLE"));
+  delay(200);
+  ESP.restart();
+}
+
 void applySerialCleanBoot() {
-  String keepSsid = String(cfg.wifiSsid), keepPass = String(cfg.wifiPass);
   prefs.begin("mesh_ai_hub", false); prefs.clear(); prefs.end();
-  if (LittleFS.begin(true) && LittleFS.exists("/config.bak")) LittleFS.remove("/config.bak");
+  fs::FS* fs = getFlashFs();
+  if (fs && fs->exists("/config.bak")) fs->remove("/config.bak");
   memset(&cfg, 0, sizeof(SystemConfig));
-  strlcpy(cfg.wifiSsid, keepSsid.length() > 0 ? keepSsid.c_str() : DEFAULT_WIFI_SSID, sizeof(cfg.wifiSsid));
-  strlcpy(cfg.wifiPass, keepSsid.length() > 0 ? keepPass.c_str() : DEFAULT_WIFI_PASS, sizeof(cfg.wifiPass));
+  detectChipCaps();
+#if CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32H2
+  cfg.btnPin = 9;
+#else
+  cfg.btnPin = 0;
+#endif
+  cfg.cleanBootMode = true;
+  cfg.cleanSelIdx = state.hasHwWifi ? 0 : 1;
+  cfg.radio24Mode = state.hasHwWifi ? 0 : (state.hasHwBle ? 1 : 2);
   strlcpy(cfg.apSsid, "Meshtastic-District", sizeof(cfg.apSsid));
   strlcpy(cfg.apPass, "12345678", sizeof(cfg.apPass));
   strlcpy(cfg.ntpPool, "ru.pool.ntp.org, ntp.ix.ru, pool.ntp.org", sizeof(cfg.ntpPool));
@@ -166,11 +195,11 @@ void applySerialCleanBoot() {
   cfg.loraFreq = 869.075f; cfg.loraBw = 250.0f; cfg.loraSf = 11; cfg.loraCr = 5;
   cfg.loraHopLimit = 3; cfg.loraBeaconSec = 3600; cfg.loraPosSec = 3600; cfg.loraTelMin = 30;
   cfg.ipAutoPollEnabled = true; cfg.ipAutoPollMin = 4;
-  cfg.internalOledEnabled = true; cfg.internalOledBrightness = 200; cfg.intOledSda = 17; cfg.intOledScl = 18; cfg.intOledRst = 21;
-  cfg.ledNormPct = 60; cfg.ledErrPct = 88; cfg.nightDimPct = 35;
+  cfg.internalOledBrightness = 200; cfg.ledNormPct = 60; cfg.ledErrPct = 88; cfg.nightDimPct = 35;
+  cfg.audioVolPct = 75; cfg.volAlarmPct = 90; cfg.volSysPct = 70; cfg.volAiPct = 80; cfg.volMusicPct = 75;
   cfg.faceScreenEnabled = true; cfg.clockScreenEnabled = true; cfg.statusScreenEnabled = true; cfg.ntpScreenEnabled = true;
   saveConfig();
-  Serial.println("[USB] Выполнен ЧИСТЫЙ СТАРТ (Wi-Fi сохранён). Перезагрузка...");
+  Serial.println("[USB] Выполнен ЧИСТЫЙ СТАРТ (все пины = 0). Перезагрузка...");
   delay(300); ESP.restart();
 }
 
@@ -220,6 +249,7 @@ void applySerialBoardPreset(String p) {
     Serial.println("[USB] Неизвестный пресет. Доступны: zero, v43, v42, v3, c3, s3m, cls, clse");
     return;
   }
+  cfg.cleanBootMode = false;
   strlcpy(cfg.hwPresetId, p.c_str(), sizeof(cfg.hwPresetId));
   saveConfig();
   Serial.println("[USB] Применён пресет [" + p + "]. Перезагрузка...");
@@ -238,6 +268,7 @@ void processStationCmd(String line) {
       strlcpy(cfg.wifiSsid, ssid.c_str(), sizeof(cfg.wifiSsid));
       strlcpy(cfg.wifiPass, pass.c_str(), sizeof(cfg.wifiPass));
       saveWifiEntry(ssid, pass);
+      cfg.cleanBootMode = false;
       cfg.radio24Mode = 0; saveConfig(); delay(300); ESP.restart();
     } else {
       Serial.println("[USB] Формат: wifi ИМЯ_СЕТИ ПАРОЛЬ");
@@ -254,15 +285,59 @@ void processStationCmd(String line) {
   else if (line == "r2") { setRelayState(2, !state.relay2State); }
   else if (line.startsWith("tmr ")) { uint32_t s = line.substring(4).toInt(); if (s > 0) startTimerSec(s); else stopTimer(); }
   else if (line.startsWith("chat ")) { String m = line.substring(5); m.trim(); if (m.length() > 0) { addChatMessage("ВЫ(BLE)", m, false); sendLoraTextMessage(m, "broadcast"); } }
+  else if (line.startsWith("ai ")) { String m = line.substring(3); m.trim(); if (m.length() > 0) { addChatMessage("ВЫ(BLE)", m, false); askKoboldAi(m); } }
   else if (line.startsWith("dm ")) { int sp = line.indexOf(' ', 3); if (sp > 3) { String to = line.substring(3, sp), m = line.substring(sp + 1); m.trim(); if (m.length() > 0) { addChatMessage("ВЫ->" + to, m, false); sendLoraTextMessage(m, to); } } }
+  else if (line == "get_cfg") {
+    extern String buildFullConfigJson();
+    extern void sendBleLine(const String &line);
+    String full = buildFullConfigJson();
+    int tot = (full.length() + 119) / 120;
+    for (int p = 0; p < tot; p++) {
+      String ch = full.substring(p * 120, min((int)full.length(), (p + 1) * 120));
+      ch.replace("\\", "\\\\"); ch.replace("\"", "\\\"");
+      sendBleLine("{\"tp\":\"cfg\",\"p\":" + String(p + 1) + ",\"n\":" + String(tot) + ",\"d\":\"" + ch + "\"}");
+    }
+  }
+  else if (line.startsWith("cfg_set ")) {
+    extern String bleCfgRxBuf;
+    bleCfgRxBuf += line.substring(8);
+  }
+  else if (line.startsWith("cfg_save ")) {
+    extern String bleCfgRxBuf;
+    extern void applyJsonConfigString(const String &rawBody);
+    bool reb = (line.substring(9).toInt() == 1);
+    if (bleCfgRxBuf.length() > 2) { cfg.cleanBootMode = false; applyJsonConfigString(bleCfgRxBuf); bleCfgRxBuf = ""; }
+    if (reb) { delay(250); ESP.restart(); }
+  }
   else if (line.startsWith("br ")) { uint8_t b = constrain(line.substring(3).toInt(), 5, 255); cfg.internalOledBrightness = b; cfg.extDispBrightness = b; state.brightnessDirty = true; saveConfig(); }
   else if (line == "inv") { cfg.invertDisplay = !cfg.invertDisplay; saveConfig(); }
   else if (line == "car") { cfg.manualCarousel = !cfg.manualCarousel; saveConfig(); }
   else if (line == "alm") { cfg.alarmEnabled = !cfg.alarmEnabled; saveConfig(); }
   else if (line == "clrlog") { state.sysLogs.clear(); rtcSavedLogCnt = 0; prefs.begin("mesh_ai_hub", false); prefs.remove("l_logs"); prefs.end(); }
   else if (line == "clean_boot" || line == "reset_zero") { applySerialCleanBoot(); }
-  else if (line == "presets" || line == "help") { Serial.println("[USB] Команды: clean_boot | preset <v43|v42|v3|c3|s3m|cls|clse|zero> | wifi <SSID> <PASS> | ip | scan | reboot"); }
+  else if (line == "presets" || line == "help") { Serial.println("[USB] Команды: clean_boot | preset <v43|v42|v3|c3|s3m|cls|clse|zero> | spool_stat | spool_pull | spool_push <JSON> | wifi <SSID> <PASS> | ip | scan | reboot"); }
   else if (line.startsWith("preset ")) { applySerialBoardPreset(line.substring(7)); }
+  else if (line == "spool_stat") {
+    refreshDtnPendingCounters();
+    Serial.printf("[DTN] Очередь: MQ1=%lu | MQ2=%lu | MQ3=%lu | Лок.брокер клиенты=%u\n", (unsigned long)state.dtnPendingMq1, (unsigned long)state.dtnPendingMq2, (unsigned long)state.dtnPendingMq3, state.localBrokerClients);
+  }
+  else if (line == "spool_pull") {
+    fs::FS* fs = getDtnFs(); String fp = getDtnDayDir(0) + "/lora.jsonl";
+    if (fs && fs->exists(fp)) {
+      File f = fs->open(fp, FILE_READ);
+      while (f && f.available()) Serial.println("SPOOL_LINE:" + f.readStringUntil('\n'));
+      if (f) f.close();
+    }
+    Serial.println("SPOOL_EOF");
+  }
+  else if (line.startsWith("spool_push ")) {
+    String js = line.substring(11); js.trim();
+    if (js.startsWith("{")) {
+      fs::FS* fs = getDtnFs(); String dir = getDtnDayDir(0); ensureDirRecursive(fs, dir);
+      File f = fs ? fs->open(dir + "/usb.jsonl", FILE_APPEND) : File();
+      if (f) { f.println(js); f.close(); Serial.println("[DTN] Принято по USB Type-C"); }
+    }
+  }
   else if (line == "reboot") { delay(200); ESP.restart(); }
 }
 class NusSrvCb : public BLEServerCallbacks {
@@ -282,6 +357,7 @@ class NusRxCb : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* c) { processStationCmd(String(c->getValue().c_str())); }
 };
 void setupBleScanner() {
+  if (!state.hasHwBle) { state.ipAddress = "NO HW BLE"; return; }
   String bleName = "Mesh_" + String(cfg.nodeShortName);
   BLEDevice::init(bleName.c_str());
   BLEDevice::setMTU(185);
@@ -326,11 +402,11 @@ void updateBleScanner() {
     time_t loc = getActiveLocalTime();
     String hExt = (isnan(state.homeHum) ? "--" : String(state.homeHum, 0) + "%") + " " + fmtPress(state.homePress);
     String nExt = (isnan(state.netHum) ? "--" : String(state.netHum, 0) + "%") + " " + fmtPress(state.netPress);
-    String st = "{\"tp\":\"st\",\"t\":\"" + formatTimeHMS(loc) + "\",\"sat\":" + String(state.gpsSats) +
+    String st = "{\"tp\":\"st\",\"chip\":\"" + state.chipModel + "\",\"wfHw\":" + String(state.hasHwWifi ? 1 : 0) +
+                ",\"blHw\":" + String(state.hasHwBle ? 1 : 0) + ",\"t\":\"" + formatTimeHMS(loc) + "\",\"sat\":" + String(state.gpsSats) +
                 ",\"acc\":\"" + fmtDist(state.accuracyMeters) + "\",\"in\":\"" + fmtTemp(state.homeTemp) +
                 "\",\"ine\":\"" + hExt + "\",\"out\":\"" + fmtTemp(state.netTemp) + "\",\"oute\":\"" + nExt +
                 "\",\"r1\":" + String(state.relay1State ? 1 : 0) + ",\"r2\":" + String(state.relay2State ? 1 : 0) +
-                ",\"tmr\":" + String(state.timerRunning ? state.timerRemainingSec : 0) +
                 ",\"lrx\":" + String(state.loraRxCount) + ",\"ltx\":" + String(state.loraTxCount) + "}";
     sendBleLine(st);
     int nLim = min((int)state.loraNodes.size(), 8);
@@ -443,13 +519,21 @@ void ipPollTask(void* pvParameters) {
           ipList.push_back(n.id);
         }
       }
+      bool allOk = true;
       for (const auto &targetIp : ipList) {
-        runSingleIpSensorPoll(targetIp, cfg.ipAutoPollMin, !bootIpProbeDone, true);
+        String res = runSingleIpSensorPoll(targetIp, cfg.ipAutoPollMin, !bootIpProbeDone, true);
+        bool ok = (res.indexOf("\"ok\":1") >= 0);
+        if (!ok) allOk = false;
         unsigned long endMs = millis();
-        for (auto &nd : state.loraNodes) if (nd.id == targetIp) { nd.lastIpPollMs = endMs; break; }
+        for (auto &nd : state.loraNodes) {
+          if (nd.id == targetIp) {
+            nd.lastIpPollMs = ok ? endMs : (endMs > intervalMs - 15000UL ? endMs - (intervalMs - 15000UL) : 1UL);
+            break;
+          }
+        }
         vTaskDelay(pdMS_TO_TICKS(500));
       }
-      bootIpProbeDone = true;
+      if (allOk) bootIpProbeDone = true;
     }
     vTaskDelay(pdMS_TO_TICKS(1000));
   }
@@ -457,11 +541,27 @@ void ipPollTask(void* pvParameters) {
 
 void setup() {
   Serial.begin(115200); delay(500);
-  Serial.println("\n[BOOT] 1. Start setup");
+  esp_reset_reason_t rr = esp_reset_reason();
+  const char* rrStr = (rr == ESP_RST_POWERON) ? "POWERON (Питание)" :
+                      (rr == ESP_RST_EXT) ? "EXT_PIN (Кнопка RST)" :
+                      (rr == ESP_RST_SW) ? "SW_RESET (Программный)" :
+                      (rr == ESP_RST_PANIC) ? "PANIC (Сбой исключения)" :
+                      (rr == ESP_RST_INT_WDT) ? "INT_WDT (Зависание прерываний)" :
+                      (rr == ESP_RST_TASK_WDT) ? "TASK_WDT (Зависание задачи)" :
+                      (rr == ESP_RST_WDT) ? "WDT (Сторожевой таймер)" :
+                      (rr == ESP_RST_DEEPSLEEP) ? "DEEPSLEEP (Сон)" :
+                      (rr == ESP_RST_BROWNOUT) ? "BROWNOUT (Просадка питания)" :
+                      ((int)rr == 11) ? "USB_UART (Открыт Монитор порта)" : "OTHER";
+  Serial.printf("\n[BOOT] 1. Start setup | Причина ребута: %s (%d)\n", rrStr, (int)rr);
   i2cMutex = xSemaphoreCreateBinary();
   if (i2cMutex != nullptr) xSemaphoreGive(i2cMutex);
   loadConfig();
-  Serial.println("[BOOT] 2. Config loaded");
+  initStorageModules();
+  if (rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT || rr == ESP_RST_BROWNOUT) {
+    logErrorFile("REBOOT", "Аварийный перезапуск: " + String(rrStr));
+  }
+  addSysLog("BOOT", "Старт системы | Причина: " + String(rrStr));
+  Serial.println("[BOOT] 2. Config & Storage loaded");
   syncSavedLoraIds();
   restoreClockOnBoot();
   prefs.begin("mesh_ai_hub", true);

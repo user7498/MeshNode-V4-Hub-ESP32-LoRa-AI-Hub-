@@ -14,7 +14,9 @@ SPIClass sdSpi(FSPI);
 
 fs::FS* getDiskFs(const String &drv) {
   if (drv == "sd" && sdReady) return &SD;
-  return lfsReady ? (fs::FS*)&LittleFS : nullptr;
+  fs::FS* fs = getFlashFs();
+  if (fs) lfsReady = true;
+  return fs;
 }
 
 void ensureBaseDirs(fs::FS *fs) {
@@ -25,10 +27,22 @@ void ensureBaseDirs(fs::FS *fs) {
 }
 
 void initStorageModules() {
-  if (LittleFS.begin(true)) { lfsReady = true; ensureBaseDirs(&LittleFS); }
+  fs::FS* fs = getFlashFs();
+  if (fs) {
+    lfsReady = true;
+    ensureBaseDirs(fs);
+    if (!fs->exists("/error.log")) {
+      File ef = fs->open("/error.log", FILE_WRITE);
+      if (ef) { ef.println("=== ЖУРНАЛ ОШИБОК ШИН И СИСТЕМЫ (/error.log) ==="); ef.close(); }
+    }
+  } else {
+    Serial.println("[ERR] Ошибка монтирования LittleFS и FFat!");
+  }
+
   if (cfg.sdCsPin > 0 && cfg.sdCsPin != 255) {
     sdSpi.begin(cfg.loraSckPin, cfg.loraMisoPin, cfg.loraMosiPin, cfg.sdCsPin);
     if (SD.begin(cfg.sdCsPin, sdSpi, 4000000)) { sdReady = true; ensureBaseDirs(&SD); }
+    else { logErrorFile("SD", "Не удалось смонтировать microSD на CS=" + String(cfg.sdCsPin)); }
   }
 }
 
@@ -39,7 +53,7 @@ void writeAuditRecord(const String &rec) {
     struct tm ti; gmtime_r(&loc, &ti);
     snprintf(fn, sizeof(fn), "/logs/%04d-%02d-%02d.txt", ti.tm_year + 1900, ti.tm_mon + 1, ti.tm_mday);
   }
-  fs::FS *fs = sdReady ? (fs::FS*)&SD : (fs::FS*)&LittleFS;
+  fs::FS *fs = sdReady ? (fs::FS*)&SD : getFlashFs();
   if (!fs) return;
   File f = fs->open(fn, FILE_APPEND);
   if (f) { f.println(rec); f.close(); }
@@ -61,10 +75,18 @@ bool copyFileCrossDisk(const String &srcDrv, const String &srcPath, const String
 }
 
 String getStorageDirJson(const String &drv, String dirPath) {
+  if (!lfsReady && getFlashFs() != nullptr) lfsReady = true;
   if (!dirPath.startsWith("/")) dirPath = "/" + dirPath;
-  size_t lTot = lfsReady ? LittleFS.totalBytes() : 0, lUsed = lfsReady ? LittleFS.usedBytes() : 0;
+  size_t lTot = 0, lUsed = 0;
+  if (lfsReady) {
+    lTot = isFfatActive ? FFat.totalBytes() : LittleFS.totalBytes();
+    lUsed = isFfatActive ? FFat.usedBytes() : LittleFS.usedBytes();
+  }
   uint64_t sTot = sdReady ? SD.totalBytes() : 0, sUsed = sdReady ? SD.usedBytes() : 0;
-  String j = "{\"sram\":" + String(ESP.getFreeHeap()) + ",\"psram\":" + String(ESP.getFreePsram()) +
+  uint32_t sramTot = ESP.getHeapSize(), sramFree = ESP.getFreeHeap();
+  uint32_t psramTot = ESP.getPsramSize(), psramFree = ESP.getFreePsram();
+  String j = "{\"sram\":" + String(sramFree) + ",\"sramTot\":" + String(sramTot) +
+             ",\"psram\":" + String(psramFree) + ",\"psramTot\":" + String(psramTot) +
              ",\"lfsOk\":" + String(lfsReady ? 1 : 0) + ",\"lfsUsed\":" + String(lUsed) + ",\"lfsTot\":" + String(lTot) +
              ",\"sdOk\":" + String(sdReady ? 1 : 0) + ",\"sdUsed\":" + String((uint32_t)(sUsed / 1024ULL)) +
              ",\"sdTot\":" + String((uint32_t)(sTot / 1024ULL)) + ",\"items\":[";
@@ -74,10 +96,23 @@ String getStorageDirJson(const String &drv, String dirPath) {
     if (root && root.isDirectory()) {
       File f = root.openNextFile(); bool first = true;
       while (f) {
-        if (!first) j += ",";
-        String nm = String(f.name()); int sl = nm.lastIndexOf('/'); if (sl >= 0) nm = nm.substring(sl + 1);
-        j += "{\"n\":\"" + nm + "\",\"d\":" + String(f.isDirectory() ? 1 : 0) + ",\"s\":" + String(f.size()) + ",\"t\":" + String((uint32_t)f.getLastWrite()) + "}";
-        first = false; f = root.openNextFile();
+        String rawNm = String(f.name());
+        int sl = rawNm.lastIndexOf('/');
+        String nm = (sl >= 0) ? rawNm.substring(sl + 1) : rawNm;
+        if (nm.length() > 0) {
+          if (!first) j += ",";
+          String fullP = (dirPath == "/" ? "" : dirPath) + "/" + nm;
+          bool isSys = (fullP == "/config.json" || fullP == "/config.bak" || fullP == "/nodedb.json" ||
+                        fullP == "/error.log" || fullP == "/error.old" || fullP == "/power_log.csv" ||
+                        fullP.startsWith("/maps") || fullP.startsWith("/faces") || fullP.startsWith("/logs"));
+          bool isHid = nm.startsWith(".");
+          bool isRo = (fullP == "/config.bak");
+          String attr = String(isSys ? "S" : "") + String(isRo ? "R" : "RW") + String(isHid ? "H" : "");
+          j += "{\"n\":\"" + nm + "\",\"d\":" + String(f.isDirectory() ? 1 : 0) + ",\"s\":" + String(f.size()) +
+               ",\"t\":" + String((uint32_t)f.getLastWrite()) + ",\"a\":\"" + attr + "\",\"sys\":" + String(isSys ? 1 : 0) + "}";
+          first = false;
+        }
+        f = root.openNextFile();
       }
     }
   }
