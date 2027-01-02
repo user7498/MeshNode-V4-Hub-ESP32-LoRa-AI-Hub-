@@ -154,7 +154,8 @@ void saveNodeDb(bool forceNow = false) {
   nodeDbDirty = false; lastNodeDbSaveMs = millis();
   fs::FS* fs = getFlashFs();
   if (!fs) return;
-  File f = fs->open("/nodedb.json", FILE_WRITE);
+  if (!fs->exists("/config")) fs->mkdir("/config");
+  File f = fs->open("/config/nodedb.json", FILE_WRITE);
   if (!f) return;
   f.print("[");
   size_t cnt = 0;
@@ -178,8 +179,8 @@ void saveNodeDb(bool forceNow = false) {
 
 void loadNodeDb() {
   fs::FS* fs = getFlashFs();
-  if (!fs || !fs->exists("/nodedb.json")) return;
-  File f = fs->open("/nodedb.json", FILE_READ);
+  if (!fs || !fs->exists("/config/nodedb.json")) return;
+  File f = fs->open("/config/nodedb.json", FILE_READ);
   if (!f) return;
   String s = f.readString(); f.close();
   int p = 0;
@@ -412,11 +413,18 @@ bool mqttPublishRawTo(WiFiClient &cli, const char* baseTopic, const String &subT
   return (cli.write(pkt, pos) == pos);
 }
 
+WiFiClient mqttNetEx[3];
+
 void mqttPublishBytes(const String &subTopic, const uint8_t* data, size_t dLen) {
-  if (cfg.mqttEnabled && state.mqttConnected) mqttPublishRawTo(mqttNetClient, cfg.mqttTopic, subTopic, data, dLen);
-  if (cfg.mqtt2Enabled && state.mqtt2Connected) mqttPublishRawTo(mqttNetClient2, cfg.mqtt2Topic, subTopic, data, dLen);
-  if (cfg.mqtt3Mode == 1 && state.mqtt3Connected) mqttPublishRawTo(mqttNetClient3, cfg.mqtt3Topic, subTopic, data, dLen);
-  if (localMqttSrvStarted) publishToLocalBrokerClients(String(cfg.mqttTopic) + "/" + subTopic, data, dLen);
+  if (cfg.mqttEnabled && state.mqttConnected && cfg.mqttBridgeLora) mqttPublishRawTo(mqttNetClient, cfg.mqttTopic, subTopic, data, dLen);
+  if (cfg.mqtt2Enabled && state.mqtt2Connected && cfg.mqtt2BridgeLora) mqttPublishRawTo(mqttNetClient2, cfg.mqtt2Topic, subTopic, data, dLen);
+  if (cfg.mqtt3Mode == 1 && state.mqtt3Connected && cfg.mqtt3BridgeLora) mqttPublishRawTo(mqttNetClient3, cfg.mqtt3Topic, subTopic, data, dLen);
+  for (int m = 3; m < 6; m++) {
+    if (cfg.mqttCh[m].enabled && cfg.mqttCh[m].bridgeLora && state.mqttExtraConn[m]) {
+      mqttPublishRawTo(mqttNetEx[m - 3], cfg.mqttCh[m].topic, subTopic, data, dLen);
+    }
+  }
+  if (localMqttSrvStarted && cfg.mqtt3BridgeLora) publishToLocalBrokerClients(String(cfg.mqttTopic) + "/" + subTopic, data, dLen);
 }
 
 void mqttPublishJson(const String &subTopic, const String &jsonStr) {
@@ -441,10 +449,11 @@ void getActiveChannelKey(uint8_t outKey[IDX_16], uint8_t &outHash) {
   outHash = h;
 }
 
-bool connectViaProxy(WiFiClient &cli, const char* dstHost, uint16_t dstPort, uint32_t timeoutMs = 1500) {
-  if (cfg.proxyType == 0 || strlen(cfg.proxyHost) == 0 || cfg.proxyPort == 0) {
+bool connectViaProxy(WiFiClient &cli, const char* dstHost, uint16_t dstPort, uint32_t timeoutMs = 1500, bool allowProxy = true) {
+  if (!allowProxy || cfg.proxyType == 0 || strlen(cfg.proxyHost) == 0 || cfg.proxyPort == 0) {
     return cli.connect(dstHost, dstPort, timeoutMs);
   }
+
   const char* pName = (cfg.proxyType == 1) ? "HTTP" : ((cfg.proxyType == 2) ? "SOCKS4" : "SOCKS5");
   if (!cli.connect(cfg.proxyHost, cfg.proxyPort, timeoutMs)) {
     addSysLog("PROXY", String(pName) + " недоступен: " + String(cfg.proxyHost) + ":" + String(cfg.proxyPort));
@@ -513,9 +522,9 @@ bool connectViaProxy(WiFiClient &cli, const char* dstHost, uint16_t dstPort, uin
     if (cli.available() < 4) { cli.stop(); addSysLog("PROXY", "SOCKS5 таймаут туннеля до " + String(dstHost)); return false; }
     uint8_t cr[16]; int nR = cli.read(cr, sizeof(cr));
     bool ok = (nR >= 4 && cr[1] == 0x00);
-    addSysLog("PROXY", "SOCKS5 -> " + String(dstHost) + ":" + String(dstPort) + (ok ? " OK" : (" Ошибка код=" + String(nR >= 2 ? cr[1] : -1))));
-    if (!ok) cli.stop();
+    if (!ok) { addSysLog("PROXY", "SOCKS5 -> " + String(dstHost) + ":" + String(dstPort) + " Ошибка код=" + String(nR >= 2 ? cr[1] : -1)); cli.stop(); }
     return ok;
+
   }
   return false;
 }
@@ -524,17 +533,22 @@ void connectMqttBroker() {
   if (!cfg.mqttEnabled || WiFi.status() != WL_CONNECTED || strlen(cfg.mqttServer) == 0) { state.mqttConnected = false; return; }
   if (!checkRealInternet()) { state.mqttConnected = false; return; }
   if (mqttNetClient.connected()) { state.mqttConnected = true; return; }
-  if (millis() - lastMqttAttemptMs < 20000UL) return;
+  static bool mq1ErrLogged = false;
+  if (lastMqttAttemptMs > 0 && (millis() - lastMqttAttemptMs < 60000UL)) return;
   lastMqttAttemptMs = millis();
-  if (!connectViaProxy(mqttNetClient, cfg.mqttServer, cfg.mqttPort, 800)) {
-    addSysLog("MQTT", "Ошибка TCP/Proxy подключения к " + String(cfg.mqttServer)); state.mqttConnected = false; return;
+  bool usePrx1 = cfg.mqttCh[0].useProxy || ((cfg.proxyRouteMask & 0x01) != 0);
+  if (!connectViaProxy(mqttNetClient, cfg.mqttServer, cfg.mqttPort, 2000, usePrx1)) {
+    if (!mq1ErrLogged) { mq1ErrLogged = true; addSysLog("MQTT", "Ошибка TCP/Proxy подключения к " + String(cfg.mqttServer)); }
+    state.mqttConnected = false; return;
   }
+  mq1ErrLogged = false;
+
   uint8_t pkt[SZ_256]; int pos = 0;
   pkt[pos++] = 0x10; pkt[pos++] = 0; pkt[pos++] = 0x00; pkt[pos++] = 0x04;
   pkt[pos++] = 'M'; pkt[pos++] = 'Q'; pkt[pos++] = 'T'; pkt[pos++] = 'T'; pkt[pos++] = 0x04;
   bool hasAuth = (strlen(cfg.mqttUser) > 0);
   pkt[pos++] = hasAuth ? 0xC2 : 0x02; pkt[pos++] = 0x00; pkt[pos++] = 0x3C;
-  String cid = "Node_" + String(cfg.nodeShortName) + "_" + String(random(100, 999));
+  String cid = "Mesh_" + getOwnNodeId().substring(1) + "_1";
   mqttWriteUtf8(pkt, pos, cid.c_str());
   if (hasAuth) { mqttWriteUtf8(pkt, pos, cfg.mqttUser); mqttWriteUtf8(pkt, pos, cfg.mqttPass); }
   pkt[IDX_1] = pos - 2; mqttNetClient.write(pkt, pos); delay(80);
@@ -545,7 +559,9 @@ void connectMqttBroker() {
       addSysLog("MQTT", "Подключено к " + String(cfg.mqttServer) + ", топик: " + String(cfg.mqttTopic));
       uint8_t sub[SZ_256]; int sPos = 0; sub[sPos++] = 0x82; sub[sPos++] = 0; sub[sPos++] = 0x00; sub[sPos++] = 0x01;
       String subTop = String(cfg.mqttTopic); subTop.trim();
-      if (!subTop.endsWith("#")) { if (!subTop.endsWith("/")) subTop += "/"; subTop += "#"; }
+      int s1 = subTop.indexOf('/'), s2 = (s1 > 0) ? subTop.indexOf('/', s1 + 1) : -1;
+      if (cfg.mqttMaxDistKm >= 0 && subTop.startsWith("msh/") && s2 > s1) subTop = subTop.substring(0, s2 + 1) + "#";
+      else if (!subTop.endsWith("#")) { if (!subTop.endsWith("/")) subTop += "/"; subTop += "#"; }
       mqttWriteUtf8(sub, sPos, subTop.c_str()); sub[sPos++] = 0x00; sub[IDX_1] = sPos - 2;
       mqttNetClient.write(sub, sPos); return;
     }
@@ -640,7 +656,7 @@ void decodeMeshtasticData(uint32_t fromNode, uint32_t toNode, const uint8_t* pla
         addChatReaction(replyId, msg);
         return;
       }
-      uint8_t vBit = (via == "MQTT3") ? 8 : ((via == "MQTT2") ? 4 : (via.startsWith("MQTT") ? 2 : ((via == getLora2BandTag()) ? 16 : 1)));
+      uint8_t vBit = (via == "MQTT6") ? 128 : ((via == "MQTT5") ? 64 : ((via == "MQTT4") ? 32 : ((via == "MQTT3") ? 8 : ((via == "MQTT2") ? 4 : (via.startsWith("MQTT") ? 2 : ((via == getLora2BandTag()) ? 16 : 1))))));
       if (isDm && via.startsWith("LoRa")) { extern void tryUnlockAdminByLora(int rssi, const String &msgText); tryUnlockAdminByLora(rssi, msg); }
       String chatPeer = isDm ? nodeId : String("broadcast");
       addChatMessage(sName, msg, true, vBit, chatPeer, pktId);
@@ -756,11 +772,18 @@ void decodeMeshtasticData(uint32_t fromNode, uint32_t toNode, const uint8_t* pla
       if (state.gpsEpoch == 0 && state.netEpoch == 0) state.timeSrcAuto = 3;
     }
       if (latI != 0 || lonI != 0) {
-      upsertLoraNode(nodeId, "", via, NAN, NAN, NAN, rssi, snr, "", via == "MQTT");
+      double nLat = latI / 10000000.0, nLon = lonI / 10000000.0;
+      if (via.startsWith("MQTT") && cfg.mqttMaxDistKm > 0) {
+        double dLat = (nLat - state.curLat) * 111.32;
+        double dLon = (nLon - state.curLon) * 111.32 * cos(state.curLat * 0.0174533);
+        if (sqrt(dLat * dLat + dLon * dLon) > (double)cfg.mqttMaxDistKm) return;
+      }
+      upsertLoraNode(nodeId, "", via, NAN, NAN, NAN, rssi, snr, "", via.startsWith("MQTT"));
       for (auto &n : state.loraNodes) {
-        if (n.id == nodeId) { n.lat = latI / 10000000.0; n.lon = lonI / 10000000.0; n.alt = altI; nodeDbDirty = true; break; }
+        if (n.id == nodeId) { n.lat = nLat; n.lon = nLon; n.alt = altI; nodeDbDirty = true; break; }
       }
     }
+
   }
 }
 void parseMqttJsonPacket(const char* jsonBuf, size_t len, const char* viaLabel = "MQTT") {
@@ -792,10 +815,17 @@ void parseMqttJsonPacket(const char* jsonBuf, size_t len, const char* viaLabel =
     upsertLoraNode(sender, sn, viaLabel, NAN, NAN, NAN, 0, 0.0f, ln);
   } else if (pType == "position") {
     double latI = jNum("latitude_i"), lonI = jNum("longitude_i"), alt = jNum("altitude");
-    upsertLoraNode(sender, shortTag, viaLabel, NAN, NAN, NAN, 0, 0.0f, "", true);
     if (!isnan(latI) && !isnan(lonI) && (latI != 0 || lonI != 0)) {
-      for (auto &n : state.loraNodes) if (n.id == sender) { n.lat = latI / 10000000.0; n.lon = lonI / 10000000.0; if (!isnan(alt)) n.alt = (int32_t)alt; nodeDbDirty = true; break; }
+      double nLat = latI / 10000000.0, nLon = lonI / 10000000.0;
+      if (cfg.mqttMaxDistKm > 0) {
+        double dLat = (nLat - state.curLat) * 111.32;
+        double dLon = (nLon - state.curLon) * 111.32 * cos(state.curLat * 0.0174533);
+        if (sqrt(dLat * dLat + dLon * dLon) > (double)cfg.mqttMaxDistKm) return;
+      }
+      upsertLoraNode(sender, shortTag, viaLabel, NAN, NAN, NAN, 0, 0.0f, "", true);
+      for (auto &n : state.loraNodes) if (n.id == sender) { n.lat = nLat; n.lon = nLon; if (!isnan(alt)) n.alt = (int32_t)alt; nodeDbDirty = true; break; }
     }
+
   } else if (pType == "telemetry") {
     double t = jNum("temperature"), h = jNum("relative_humidity"), p = jNum("barometric_pressure");
     float pMm = isnan(p) ? NAN : (float)(p * 0.750062);
@@ -827,6 +857,7 @@ void parseMqttServiceEnvelope(const uint8_t* b, size_t len, const char* viaLabel
   }
   if (!mp || mpLen == 0) return;
   uint32_t fromId = 0, toId = 0xFFFFFFFF, pktId = 0;
+  uint8_t hopLim = 0, hopSt = 0;
   const uint8_t* decPtr = nullptr; size_t decLen = 0;
   const uint8_t* encPtr = nullptr; size_t encLen = 0;
   size_t m = 0;
@@ -842,8 +873,28 @@ void parseMqttServiceEnvelope(const uint8_t* b, size_t len, const char* viaLabel
         else if (f == 5) { encPtr = &mp[m]; encLen = l; }
         m += l;
       } else break;
-    } else if (w == 0) pbReadVarint(mp, mpLen, m); else break;
+    } else if (w == 0) {
+      uint32_t v = pbReadVarint(mp, mpLen, m);
+      if (f == 9) hopLim = (uint8_t)v;
+      else if (f == 15) hopSt = (uint8_t)v;
+    } else break;
   }
+  uint8_t maxAllowedHops = (cfg.loraHopLimit > 0) ? cfg.loraHopLimit : 7;
+  uint8_t hopsTaken = (hopSt >= hopLim && hopSt > 0) ? (hopSt - hopLim) : 0;
+  if (cfg.mqttMaxDistKm < 0) {
+    if (hopSt > 0 && hopsTaken > maxAllowedHops) return;
+  } else if (cfg.mqttMaxDistKm > 0) {
+    char idChk[16]; snprintf(idChk, sizeof(idChk), "!%08x", fromId);
+    for (const auto &n : state.loraNodes) {
+      if (n.id == String(idChk) && (fabs(n.lat) > 0.1 || fabs(n.lon) > 0.1)) {
+        double dLat = (n.lat - state.curLat) * 111.32;
+        double dLon = (n.lon - state.curLon) * 111.32 * cos(state.curLat * 0.0174533);
+        if (sqrt(dLat * dLat + dLon * dLon) > (double)cfg.mqttMaxDistKm) return;
+        break;
+      }
+    }
+  }
+
   if (decPtr && decLen > 0) decodeMeshtasticData(fromId, toId, decPtr, decLen, viaLabel, 0, 0.0f);
   else if (encPtr && encLen > 0 && encLen <= 240) {
     uint8_t plain[SZ_256]; size_t pLen = encLen; bool pkOk = false;
@@ -858,37 +909,48 @@ void parseMqttServiceEnvelope(const uint8_t* b, size_t len, const char* viaLabel
     if (!pkOk) { cryptMeshtasticPayload(pktId, fromId, encPtr, plain, encLen); pLen = encLen; }
     decodeMeshtasticData(fromId, toId, plain, pLen, viaLabel, 0, 0.0f);
   }
+  if (hopSt > 0) {
+    char idHp[16]; snprintf(idHp, sizeof(idHp), "!%08x", fromId);
+    for (auto &n : state.loraNodes) if (n.id == String(idHp)) { n.hopsAway = (int8_t)hopsTaken; break; }
+  }
+
 }
 
 void serviceSingleExtraMqtt(bool en, const char* srv, uint16_t prt, const char* usr, const char* pas, const char* top,
-                            WiFiClient &cli, bool &stConn, unsigned long &lastTry, unsigned long &lastPing, const char* tag) {
+                            WiFiClient &cli, bool &stConn, unsigned long &lastTry, unsigned long &lastPing, const char* tag, bool allowPrx = true) {
   if (!en || WiFi.status() != WL_CONNECTED || strlen(srv) == 0) { if (cli.connected()) cli.stop(); stConn = false; return; }
   if (!cli.connected()) {
     stConn = false;
-    if (millis() - lastTry < 20000UL) return;
+    if (lastTry > 0 && (millis() - lastTry < 60000UL)) return;
+    bool logFail = (lastTry == 0);
     lastTry = millis();
     uint16_t usePort = prt ? prt : 1883;
-    String viaP = (cfg.proxyType > 0 && strlen(cfg.proxyHost) > 0) ? (" через Proxy " + String(cfg.proxyHost)) : " (Прямой)";
-    if (!connectViaProxy(cli, srv, usePort, 1200)) {
-      addSysLog(tag, "Ошибка подключения к " + String(srv) + ":" + String(usePort) + viaP);
+    String viaP = (allowPrx && cfg.proxyType > 0 && strlen(cfg.proxyHost) > 0) ? (" через Proxy " + String(cfg.proxyHost)) : " (Прямой)";
+    if (!connectViaProxy(cli, srv, usePort, 2000, allowPrx)) {
+      if (logFail) addSysLog(tag, "Ошибка подключения к " + String(srv) + ":" + String(usePort) + viaP);
       return;
     }
+
     uint8_t pkt[SZ_256]; int pos = 0;
     pkt[pos++] = 0x10; pkt[pos++] = 0; pkt[pos++] = 0x00; pkt[pos++] = 0x04;
     pkt[pos++] = 'M'; pkt[pos++] = 'Q'; pkt[pos++] = 'T'; pkt[pos++] = 'T'; pkt[pos++] = 0x04;
     bool hasAuth = (strlen(usr) > 0);
     pkt[pos++] = hasAuth ? 0xC2 : 0x02; pkt[pos++] = 0x00; pkt[pos++] = 0x3C;
-    String cid = String(tag) + "_" + String(cfg.nodeShortName) + "_" + String(random(100, 999));
+    String cid = "Mesh_" + getOwnNodeId().substring(1) + "_" + String(tag);
     mqttWriteUtf8(pkt, pos, cid.c_str());
     if (hasAuth) { mqttWriteUtf8(pkt, pos, usr); mqttWriteUtf8(pkt, pos, pas); }
-    pkt[IDX_1] = pos - 2; cli.write(pkt, pos); delay(60);
-    if (cli.available() >= 4) {
-      uint8_t ack[SZ_16]; cli.read(ack, 4);
-      if (ack[IDX_0] == 0x20 && ack[IDX_3] == 0x00) {
+  pkt[IDX_1] = pos - 2; cli.write(pkt, pos);
+  unsigned long tAck = millis();
+  while (millis() - tAck < 1000UL && cli.available() < 4) delay(10);
+  if (cli.available() >= 4) {
+    uint8_t ack[SZ_16]; cli.read(ack, 4);
+    if (ack[IDX_0] == 0x20 && ack[IDX_3] == 0x00) {
         stConn = true; lastPing = millis();
         uint8_t sub[SZ_256]; int sPos = 0; sub[sPos++] = 0x82; sub[sPos++] = 0; sub[sPos++] = 0x00; sub[sPos++] = 0x01;
         String subTop = String(top); subTop.trim();
-        if (!subTop.endsWith("#")) { if (!subTop.endsWith("/")) subTop += "/"; subTop += "#"; }
+        int s1 = subTop.indexOf('/'), s2 = (s1 > 0) ? subTop.indexOf('/', s1 + 1) : -1;
+        if (cfg.mqttMaxDistKm >= 0 && subTop.startsWith("msh/") && s2 > s1) subTop = subTop.substring(0, s2 + 1) + "#";
+        else if (!subTop.endsWith("#")) { if (!subTop.endsWith("/")) subTop += "/"; subTop += "#"; }
         mqttWriteUtf8(sub, sPos, subTop.c_str()); sub[sPos++] = 0x00; sub[IDX_1] = sPos - 2;
         cli.write(sub, sPos);
         addSysLog(tag, "Подключено к " + String(srv));
@@ -963,13 +1025,27 @@ void flushDtnSpoolStep() {
     refreshDtnPendingCounters();
   }
 }
+void wakeDisconnectedMqtt() {
+  if (!mqttNetClient.connected()) lastMqttAttemptMs = 0;
+  if (!mqttNetClient2.connected()) lastMqtt2AttemptMs = 0;
+  if (!mqttNetClient3.connected()) lastMqtt3AttemptMs = 0;
+}
 
 void handleMqttLoop() {
   handleLocalMqttBroker();
+  bool prx2 = cfg.mqttCh[1].useProxy || ((cfg.proxyRouteMask & 0x02) != 0);
+  bool prx3 = cfg.mqttCh[2].useProxy || ((cfg.proxyRouteMask & 0x04) != 0);
   serviceSingleExtraMqtt(cfg.mqtt2Enabled, cfg.mqtt2Server, cfg.mqtt2Port, cfg.mqtt2User, cfg.mqtt2Pass, cfg.mqtt2Topic,
-                         mqttNetClient2, state.mqtt2Connected, lastMqtt2AttemptMs, lastMqtt2PingMs, "MQTT2");
+                         mqttNetClient2, state.mqtt2Connected, lastMqtt2AttemptMs, lastMqtt2PingMs, "MQTT2", prx2);
   serviceSingleExtraMqtt(cfg.mqtt3Mode == 1, cfg.mqtt3Server, cfg.mqtt3Port, cfg.mqtt3User, cfg.mqtt3Pass, cfg.mqtt3Topic,
-                         mqttNetClient3, state.mqtt3Connected, lastMqtt3AttemptMs, lastMqtt3PingMs, "MQTT3");
+                         mqttNetClient3, state.mqtt3Connected, lastMqtt3AttemptMs, lastMqtt3PingMs, "MQTT3", prx3);
+  static unsigned long lastMqttExTry[3] = {0, 0, 0}, lastMqttExPing[3] = {0, 0, 0};
+  const char* exTags[3] = {"MQTT4", "MQTT5", "MQTT6"};
+  for (int m = 3; m < 6; m++) {
+    bool prxM = cfg.mqttCh[m].useProxy || ((cfg.proxyRouteMask & (1 << m)) != 0);
+    serviceSingleExtraMqtt(cfg.mqttCh[m].enabled, cfg.mqttCh[m].server, cfg.mqttCh[m].port, cfg.mqttCh[m].user, cfg.mqttCh[m].pass, cfg.mqttCh[m].topic,
+                           mqttNetEx[m - 3], state.mqttExtraConn[m], lastMqttExTry[m - 3], lastMqttExPing[m - 3], exTags[m - 3], prxM);
+  }
   if (cfg.mqtt3Mode == 2) state.mqtt3Connected = localMqttSrvStarted;
   flushDtnSpoolStep();
   if (!cfg.mqttEnabled || WiFi.status() != WL_CONNECTED) { if (mqttNetClient.connected()) mqttNetClient.stop(); state.mqttConnected = false; return; }
@@ -1041,8 +1117,8 @@ bool initLoraModule() {
   ensureMeshPkiKeys(false);
   SPISettings slowSpi(2000000, MSBFIRST, SPI_MODE0);
   const float tcxoVolts[5] = { 0.0f, 1.8f, 2.4f, 3.0f, 3.3f };
-  if (cfg.lora1ChipType == 0) cfg.loraEnabled = false;
-  if (cfg.lora2ChipType == 0) cfg.lora2Enabled = false;
+  if (cfg.lora1ChipType == 0 || cfg.loraCsPin == 0 || cfg.loraSckPin == 0) cfg.loraEnabled = false;
+  if (cfg.lora2ChipType == 0 || cfg.lora2CsPin == 0) cfg.lora2Enabled = false;
   if (!cfg.loraEnabled && !cfg.lora2Enabled) { loraReady = false; lora2Ready = false; state.loraDebug = "OFF"; state.lora2Debug = "OFF"; return false; }
   if (cfg.loraEnabled) {
   if (cfg.loraVextPin > 0 && cfg.loraVextPin != 255) { pinMode(cfg.loraVextPin, OUTPUT); digitalWrite(cfg.loraVextPin, LOW); delay(15); }
@@ -1407,7 +1483,7 @@ void parseIncomingLoraBytes(const uint8_t* buf, size_t len, int rssi, float snr,
   }
   if (!decOk) cryptMeshtasticPayload(pktId, fromNode, &buf[IDX_16], plain, cLen);
   uint8_t hopLim = buf[IDX_12] & 0x07, hopSt = (buf[IDX_12] >> 5) & 0x07;
-  int8_t hops = (hopSt >= hopLim && hopSt > 0) ? (int8_t)(hopSt - hopLim) : 0;
+  int8_t hops = (hopSt >= hopLim && hopSt > 0) ? (int8_t)(hopSt - hopLim) : ((hopLim > 0 && hopLim <= 7) ? (int8_t)(7 - hopLim) : 0);
   bool wantAck = ((buf[IDX_12] & 0x08) != 0);
   decodeMeshtasticData(fromNode, toNode, plain, cLen, useVia, rssi, snr, pktId, wantAck);
   char fH[SZ_16]; snprintf(fH, sizeof(fH), "!%08x", fromNode);
@@ -1450,12 +1526,18 @@ void sendLoraTextMessage(const String &text, const String &targetId = "broadcast
     toNode = (uint32_t)strtoul(hexStr.c_str(), nullptr, 16);
   }
   sendMeshtasticFrame(toNode, 1, (const uint8_t*)text.c_str(), text.length(), false, 0, replyId, isEmoji);
-  if (cfg.mqttEnabled && state.mqttConnected && cfg.mqttBridgeLora && cfg.loraChanUplink) {
+  bool anyJson = cfg.mqttCh[0].jsonEnabled || cfg.mqttCh[1].jsonEnabled || cfg.mqttCh[2].jsonEnabled || cfg.mqttCh[3].jsonEnabled || cfg.mqttCh[4].jsonEnabled || cfg.mqttCh[5].jsonEnabled;
+  if (anyJson && cfg.loraChanUplink) {
     String clean = text; clean.replace("\"", "'");
     String ownId = getOwnNodeId();
     String chName = (strlen(cfg.loraChanName) > 0) ? String(cfg.loraChanName) : String("LongFast");
-    mqttPublishJson("2/json/" + chName + "/" + ownId, "{\"from\":" + String(getOwnNodeNum()) + ",\"sender\":\"" + ownId + "\",\"type\":\"text\",\"payload\":{\"text\":\"" + clean + "\"}}");
+    String jsPayload = "{\"from\":" + String(getOwnNodeNum()) + ",\"sender\":\"" + ownId + "\",\"type\":\"text\",\"payload\":{\"text\":\"" + clean + "\"}}";
+    if (cfg.mqttEnabled && state.mqttConnected && cfg.mqttCh[0].jsonEnabled) mqttPublishRawTo(mqttNetClient, cfg.mqttTopic, "2/json/" + chName + "/" + ownId, (const uint8_t*)jsPayload.c_str(), jsPayload.length());
+    if (cfg.mqtt2Enabled && state.mqtt2Connected && cfg.mqttCh[1].jsonEnabled) mqttPublishRawTo(mqttNetClient2, cfg.mqtt2Topic, "2/json/" + chName + "/" + ownId, (const uint8_t*)jsPayload.c_str(), jsPayload.length());
+    if (cfg.mqtt3Mode == 1 && state.mqtt3Connected && cfg.mqttCh[2].jsonEnabled) mqttPublishRawTo(mqttNetClient3, cfg.mqtt3Topic, "2/json/" + chName + "/" + ownId, (const uint8_t*)jsPayload.c_str(), jsPayload.length());
+    for (int m = 3; m < 6; m++) if (cfg.mqttCh[m].enabled && state.mqttExtraConn[m] && cfg.mqttCh[m].jsonEnabled) mqttPublishRawTo(mqttNetEx[m - 3], cfg.mqttCh[m].topic, "2/json/" + chName + "/" + ownId, (const uint8_t*)jsPayload.c_str(), jsPayload.length());
   }
+
 }
 
 void updateLoraMesh() {

@@ -177,7 +177,7 @@ void switchCleanBootRadio() {
 void applySerialCleanBoot() {
   prefs.begin("mesh_ai_hub", false); prefs.clear(); prefs.end();
   fs::FS* fs = getFlashFs();
-  if (fs && fs->exists("/config.bak")) fs->remove("/config.bak");
+  if (fs && fs->exists("/config/config.bak")) fs->remove("/config/config.bak");
   memset(&cfg, 0, sizeof(SystemConfig));
   detectChipCaps();
 #if CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32H2
@@ -191,7 +191,7 @@ void applySerialCleanBoot() {
   strlcpy(cfg.apSsid, "Meshtastic-District", sizeof(cfg.apSsid));
   strlcpy(cfg.apPass, "12345678", sizeof(cfg.apPass));
   strlcpy(cfg.ntpPool, "ru.pool.ntp.org, ntp.ix.ru, pool.ntp.org", sizeof(cfg.ntpPool));
-  cfg.gmtOffsetSec = 10800; cfg.ntpServerEnabled = true; cfg.wifiTxPower = 1;
+  cfg.gmtOffsetSec = 18000; cfg.ntpServerEnabled = true; cfg.wifiTxPower = 1;
   cfg.loraFreq = 869.075f; cfg.loraBw = 250.0f; cfg.loraSf = 11; cfg.loraCr = 5;
   cfg.loraHopLimit = 3; cfg.loraBeaconSec = 3600; cfg.loraPosSec = 3600; cfg.loraTelMin = 30;
   cfg.ipAutoPollEnabled = true; cfg.ipAutoPollMin = 4;
@@ -555,8 +555,21 @@ void setup() {
   Serial.printf("\n[BOOT] 1. Start setup | Причина ребута: %s (%d)\n", rrStr, (int)rr);
   i2cMutex = xSemaphoreCreateBinary();
   if (i2cMutex != nullptr) xSemaphoreGive(i2cMutex);
+  state.lastRebootReason = String(rrStr);
   loadConfig();
   initStorageModules();
+  {
+    fs::FS* fsBoot = getFlashFs();
+    if (fsBoot && fsBoot->exists("/config/06_assistant_net.json")) {
+      File cfBoot = fsBoot->open("/config/06_assistant_net.json", FILE_READ);
+      if (cfBoot && cfBoot.size() > 20) {
+        String rawCfg = cfBoot.readString();
+        cfBoot.close();
+        extern void applyJsonConfigString(const String &rawBody);
+        applyJsonConfigString(rawCfg);
+      } else if (cfBoot) cfBoot.close();
+    }
+  }
   if (rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT || rr == ESP_RST_BROWNOUT) {
     logErrorFile("REBOOT", "Аварийный перезапуск: " + String(rrStr));
   }

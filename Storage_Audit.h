@@ -21,6 +21,7 @@ fs::FS* getDiskFs(const String &drv) {
 
 void ensureBaseDirs(fs::FS *fs) {
   if (!fs) return;
+  if (!fs->exists("/config")) fs->mkdir("/config");
   if (!fs->exists("/logs")) fs->mkdir("/logs");
   if (!fs->exists("/maps")) fs->mkdir("/maps");
   if (!fs->exists("/audio")) fs->mkdir("/audio");
@@ -31,11 +32,12 @@ void initStorageModules() {
   if (fs) {
     lfsReady = true;
     ensureBaseDirs(fs);
-    if (!fs->exists("/error.log")) {
-      File ef = fs->open("/error.log", FILE_WRITE);
-      if (ef) { ef.println("=== ЖУРНАЛ ОШИБОК ШИН И СИСТЕМЫ (/error.log) ==="); ef.close(); }
+    if (!fs->exists("/logs/error.log")) {
+      File ef = fs->open("/logs/error.log", FILE_WRITE);
+      if (ef) { ef.println("=== ЖУРНАЛ ОШИБОК ШИН И СИСТЕМЫ (/logs/error.log) ==="); ef.close(); }
     }
-  } else {
+  }
+ else {
     Serial.println("[ERR] Ошибка монтирования LittleFS и FFat!");
   }
 
@@ -102,11 +104,9 @@ String getStorageDirJson(const String &drv, String dirPath) {
         if (nm.length() > 0) {
           if (!first) j += ",";
           String fullP = (dirPath == "/" ? "" : dirPath) + "/" + nm;
-          bool isSys = (fullP == "/config.json" || fullP == "/config.bak" || fullP == "/nodedb.json" ||
-                        fullP == "/error.log" || fullP == "/error.old" || fullP == "/power_log.csv" ||
-                        fullP.startsWith("/maps") || fullP.startsWith("/faces") || fullP.startsWith("/logs"));
+          bool isSys = (fullP.startsWith("/config") || fullP.startsWith("/maps") || fullP.startsWith("/faces") || fullP.startsWith("/logs"));
           bool isHid = nm.startsWith(".");
-          bool isRo = (fullP == "/config.bak");
+          bool isRo = (fullP == "/config/config.bak");
           String attr = String(isSys ? "S" : "") + String(isRo ? "R" : "RW") + String(isHid ? "H" : "");
           j += "{\"n\":\"" + nm + "\",\"d\":" + String(f.isDirectory() ? 1 : 0) + ",\"s\":" + String(f.size()) +
                ",\"t\":" + String((uint32_t)f.getLastWrite()) + ",\"a\":\"" + attr + "\",\"sys\":" + String(isSys ? 1 : 0) + "}";

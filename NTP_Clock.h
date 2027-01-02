@@ -238,7 +238,19 @@ void handleLocalNtpServer() {
   ntpServerUdp.endPacket();
 }
 
+void applySystemTimezone() {
+  int totalMin = cfg.gmtOffsetSec / 60;
+  int hh = -(totalMin / 60);
+  int mm = abs(totalMin % 60);
+  char tzBuf[24];
+  if (mm == 0) snprintf(tzBuf, sizeof(tzBuf), "UTC%+d", hh);
+  else snprintf(tzBuf, sizeof(tzBuf), "UTC%+d:%02d", hh, mm);
+  setenv("TZ", tzBuf, 1);
+  tzset();
+}
+
 void initNtpService() {
+  applySystemTimezone();
   ntpClientUdp.begin(2390);
   if (cfg.ntpServerEnabled) ntpServerUdp.begin(123);
 }

@@ -5,15 +5,20 @@
 #include <LittleFS.h>
 #include <FFat.h>
 #include <esp_chip_info.h>
+#include <esp_partition.h>
 
 static bool isFfatActive = false;
 
 inline fs::FS* getFlashFs() {
   static fs::FS* activeFs = nullptr;
   if (activeFs) return activeFs;
-  if (LittleFS.begin(false)) { activeFs = &LittleFS; isFfatActive = false; return activeFs; }
-  if (FFat.begin(true))      { activeFs = &FFat;     isFfatActive = true;  return activeFs; }
-  if (LittleFS.begin(true))  { activeFs = &LittleFS; isFfatActive = false; return activeFs; }
+  if (esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "spiffs") != nullptr) {
+    if (LittleFS.begin(true)) { activeFs = &LittleFS; isFfatActive = false; return activeFs; }
+  }
+  if (esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, "ffat") != nullptr) {
+    if (FFat.begin(true)) { activeFs = &FFat; isFfatActive = true; return activeFs; }
+  }
+  if (LittleFS.begin(true)) { activeFs = &LittleFS; isFfatActive = false; return activeFs; }
   return nullptr;
 }
 
@@ -148,7 +153,73 @@ struct WeatherSrcSlot {
   float windSpd = NAN;
   int windDir = -1;
   int wCode = -1;
+  bool useProxy = false;
   bool ok = false;
+};
+
+struct ExtraRadioSlot {
+  uint8_t chipType = 0; // 0=Нет (Выкл), 1=SX1262, 2=E22-400M/900M, 3=SX1278/76, 4=SX1280 (2.4G), 5=Внешн.Wi-Fi (SPI/UART), 6=Радио-ресивер (433/868/FM), 7=Спутник/ИК/УЗ модем
+  bool txEnabled = true;
+  bool useLdo = false;
+  bool bridgeAll = true;
+  float freq = 869.075f;
+  float freqOffset = 0.0f;
+  uint8_t chanNum = 0;
+  uint8_t modemPreset = 0;
+  bool customModem = false;
+  float bw = 250.0f;
+  uint8_t sf = 11;
+  uint8_t cr = 5;
+  int8_t txPower = 20;
+  uint8_t tcxo = 1;
+  uint8_t rxBoost = 2;
+  uint8_t ldro = 1;
+  uint8_t role = 0;
+  uint8_t rebroadcast = 0;
+  uint16_t beaconSec = 3600;
+  uint16_t posSec = 3600;
+  uint16_t telMin = 0;
+  char chanName[SZ_32] = "LongFast";
+  char chanPsk[SZ_64] = "AQ==";
+  bool chanUplink = true;
+  bool chanDownlink = true;
+  bool okToMqtt = true;
+  uint8_t csPin = 0, dio1Pin = 0, rstPin = 0, busyPin = 0;
+  uint8_t sckPin = 0, misoPin = 0, mosiPin = 0;
+  uint8_t femPwrPin = 0, femCsdPin = 0, femRxPin = 0, femTxPin = 0;
+};
+
+struct BusPeripheralSlot {
+  uint8_t devType = 0; // 0=Выкл, 1=GPRS/2G/3G/4G модем, 2=Оптоволокно, 3=MAX232 (RS-232), 4=MAX485 (RS-485), 5=Ethernet W5500, 6=Радио/Аудио-ресивер, 7=Спутник/ИК/УЗ модем, 8=Расширитель SC16IS752 (2xUART), 9=Мультиплексор TCA9548A (8xI2C)
+  uint8_t busType = 0; // 0=UART-1, 1=UART-2, 2=I2C-0, 3=I2C-1, 4=SPI-1, 5=SPI-2, 6=I2S, 7=Расшир.UART/I2C
+  uint8_t pin1 = 0, pin2 = 0, pin3 = 0, pin4 = 0;
+  uint32_t baudOrAddr = 115200;
+  bool enabled = false;
+  char label[SZ_16] = "";
+};
+
+struct UsbHubPortSlot {
+  uint8_t devType = 0; // 0=Выкл/Пусто, 1=Флешка/SSD/HDD(ТОЛЬКО С ВНЕШНИМ ПИТАНИЕМ!), 2=Принтер (ESC-POS/PCL), 3=Камера/Регистратор (UVC), 4=4G/3G/2G Модем / Смартфон, 5=USB-UART мост, 6=Клавиатура/Сканер HID
+  bool enabled = false;
+  char label[SZ_16] = "";
+};
+
+struct MqttBrokerSlot {
+  bool enabled = false;
+  bool bridgeLora = true;
+  bool useProxy = false;
+  bool encEnabled = true;    // Encryption Enabled (Шифрование пакета)
+  bool jsonEnabled = false;  // JSON Enabled (2/json/... формат для ONEmesh)
+  bool tlsEnabled = false;   // TLS / SSL (порт 8883)
+  bool proxyClient = true;   // Proxy to Client (проксирование чужих нод LoRa <-> MQTT)
+  uint8_t mode = 1;          // 1=Клиент, 2=Встроенный мини-брокер TCP:1883
+  bool failover = false;
+  uint8_t chanMask = 0x3F;
+  char server[SZ_64] = "";
+  uint16_t port = 1883;
+  char user[SZ_32] = "meshdev";
+  char pass[SZ_32] = "large4cats";
+  char topic[SZ_64] = "msh/RU/#";
 };
 
 struct AutoConfig {
@@ -507,6 +578,15 @@ struct SystemConfig {
   uint8_t lora2FemCsdPin;
   uint8_t lora2FemRxPin;
   uint8_t lora2FemTxPin;
+  uint16_t proxyRouteMask;        // Бит 0..5: MQTT #1..#6, Бит 6: Погода, Бит 7: Карты/Геокодинг
+  ExtraRadioSlot radioEx[4];      // Доп. радиомодули #3, #4, #5, #6 (вместе с #1 и #2 = 6 равноправных модулей)
+  MqttBrokerSlot mqttCh[6];       // 6 равноправных брокеров MQTT
+  BusPeripheralSlot busSlot[10];  // 10 универсальных слотов по шинам (UART/I2C/SPI/I2S/Расширители)
+  UsbHubPortSlot usbHub[8];       // 8 портов USB-OTG хаба (Флешка/HDD, Принтер, Камера, Модем)
+  bool pwrLogEnabled;             // Вести журнал питания (/logs/power_log.csv)
+  uint8_t pwrLogDays;             // Срок хранения журнала питания (1..200 суток)
+  uint8_t pwrLogMin;              // Период записи телеметрии питания в лог (0=выкл, 15..120 мин)
+  int16_t mqttMaxDistKm;          // Фильтр MQTT: -1=только по хопам LoRa, 0=без ограничений, >0=макс. км от базы
 };
 
 struct SystemState {
@@ -654,6 +734,11 @@ struct SystemState {
   String lora2Debug = "OFF";
   uint32_t lora2RxCount = 0;
   uint32_t lora2TxCount = 0;
+  bool mqttExtraConn[6] = {false, false, false, false, false, false};
+  bool radioExReady[4] = {false, false, false, false};
+  String radioExDebug[4] = {"OFF", "OFF", "OFF", "OFF"};
+  String usbOtgDevInfo = "USB-Хаб: ожидание";
+  String lastRebootReason = "Старт";
   String chipModel = "ESP32";
   bool hasHwWifi = true;
   bool hasHwBle = true;
@@ -690,16 +775,17 @@ inline void logErrorFile(const String &tag, const String &msg) {
   Serial.println("[ERR-LOG] " + line);
   fs::FS* fs = getFlashFs();
   if (fs) {
-    if (fs->exists("/error.log")) {
-      File chk = fs->open("/error.log", FILE_READ);
+    if (!fs->exists("/logs")) fs->mkdir("/logs");
+    if (fs->exists("/logs/error.log")) {
+      File chk = fs->open("/logs/error.log", FILE_READ);
       size_t sz = chk ? chk.size() : 0;
       if (chk) chk.close();
       if (sz > 16384) {
-        if (fs->exists("/error.old")) fs->remove("/error.old");
-        fs->rename("/error.log", "/error.old");
+        if (fs->exists("/logs/error.old")) fs->remove("/logs/error.old");
+        fs->rename("/logs/error.log", "/logs/error.old");
       }
     }
-    File ef = fs->open("/error.log", FILE_APPEND);
+    File ef = fs->open("/logs/error.log", FILE_APPEND);
     if (ef) { ef.println(line); ef.close(); }
   }
 
@@ -817,758 +903,85 @@ inline void detectChipCaps() {
 void saveConfig();
 void loadConfig() {
   detectChipCaps();
-  prefs.begin("mesh_ai_hub", true);
-  strlcpy(cfg.wifiSsid, prefs.getString("w_ssid", DEFAULT_WIFI_SSID).c_str(), sizeof(cfg.wifiSsid));
-  strlcpy(cfg.wifiPass, prefs.getString("w_pass", DEFAULT_WIFI_PASS).c_str(), sizeof(cfg.wifiPass));
-  strlcpy(cfg.apSsid, prefs.getString("ap_ssid", "Meshtastic-District").c_str(), sizeof(cfg.apSsid));
-  strlcpy(cfg.apPass, prefs.getString("ap_pass", "12345678").c_str(), sizeof(cfg.apPass));
-  strlcpy(cfg.ntpPool, prefs.getString("ntp_pool", "ru.pool.ntp.org, ntp.ix.ru, pool.ntp.org").c_str(), sizeof(cfg.ntpPool));
-  cfg.gmtOffsetSec = prefs.getInt("gmt_off", 10800);
-  cfg.ntpServerEnabled = prefs.getBool("ntp_srv", true);
-  cfg.imperialUnits = prefs.getBool("imp_u", false);
-  cfg.uiLang = prefs.getUChar("ui_lang", 0);
-  cfg.radio24Mode = prefs.getUChar("r24_mode", 0);
-  cfg.wifiTxPower = prefs.getUChar("wf_pwr", 1);
-  if (cfg.wifiTxPower > 2) cfg.wifiTxPower = 1;
-  cfg.wifiLongRange = prefs.getBool("wf_lr", false);
-  cfg.manualCarousel = prefs.getBool("man_car2", false);
-  cfg.manualClockMode = prefs.getBool("man_clk", true);
-  cfg.manualClockRetMin = prefs.getUChar("man_cret", 2);
-  cfg.invertDisplay = prefs.getBool("inv_dsp", false);
-  cfg.launcherBtnPin = prefs.getUChar("lnc_btn", 0);
-  cfg.launcherScreenEnabled = prefs.getBool("lnc_scr", true);
-  cfg.touchType = prefs.getUChar("tch_tp", 0);
-  cfg.touchPin1 = prefs.getUChar("tch_p1", 0);
-  cfg.touchPin2 = prefs.getUChar("tch_p2", 0);
-  cfg.touchPin3 = prefs.getUChar("tch_p3", 0);
-  cfg.touchPin4 = prefs.getUChar("tch_p4", 0);
-  cfg.touchRot = prefs.getUChar("tch_rot", 0);
-  cfg.mascotEmotion = prefs.getUChar("m_emo", 0);
-  strlcpy(cfg.mascotPhrase, prefs.getString("m_phr", "В НОРМЕ").c_str(), sizeof(cfg.mascotPhrase));
-  cfg.buzzerPin = prefs.getUChar("buz_pin", 0);
-  cfg.alarmEnabled = prefs.getBool("al_en", false);
-  cfg.alarmHour = prefs.getUChar("al_h", 7);
-  cfg.alarmMin = prefs.getUChar("al_m", 30);
-  cfg.alarmDaysMask = prefs.getUChar("al_days", 127);
-  strlcpy(cfg.alarmText, prefs.getString("al_txt", "Бодрого утра!").c_str(), sizeof(cfg.alarmText));
-  cfg.aiGatewayEnabled = prefs.getBool("ai_en", true);
-  strlcpy(cfg.pcHostIp, prefs.getString("pc_ip", "192.168.1.100").c_str(), sizeof(cfg.pcHostIp));
-  strlcpy(cfg.aiName, prefs.getString("ai_name", "Джарвис").c_str(), sizeof(cfg.aiName));
-  cfg.koboldPort = prefs.getUShort("kb_port", 5001);
-  cfg.bridgePort = prefs.getUShort("br_port", 5050);
-  cfg.forwardLoraToVoice = prefs.getBool("fw_voice", true);
-  cfg.relay1Pin = prefs.getUChar("r1_pin", 0);
-  strlcpy(cfg.relay1Name, prefs.getString("r1_name", "Свет").c_str(), sizeof(cfg.relay1Name));
-  cfg.relay2Pin = prefs.getUChar("r2_pin", 0);
-  strlcpy(cfg.relay2Name, prefs.getString("r2_name", "Реле 2").c_str(), sizeof(cfg.relay2Name));
-   cfg.gpsEnabled = prefs.getBool("gps_en", false);
-  cfg.gpsPwrPin = prefs.getUChar("gps_pwr", 0);
-  cfg.gpsRxPin = prefs.getUChar("gps_rx", 0);
-  cfg.gpsTxPin = prefs.getUChar("gps_tx", 0);
-  cfg.gpsBaud = prefs.getUInt("gps_baud", 9600);
-  cfg.coordSource = prefs.getUChar("c_src", 2);
-  cfg.fixedLat = prefs.getDouble("f_lat", 55.1711);
-  cfg.fixedLon = prefs.getDouble("f_lon", 59.6508);
-  cfg.fixedAlt = prefs.getFloat("f_alt", 400.0);
-  cfg.sensorBaroModel = prefs.getUChar("s_baro", 0);
-  cfg.sensorHumModel = prefs.getUChar("s_hum", 0);
-  cfg.sensorLightModel = prefs.getUChar("s_lmod", 0);
-  cfg.sensorLightPin = prefs.getUChar("s_lpin", 0);
-  cfg.sensorWindModel = prefs.getUChar("s_wmod", 0);
-  cfg.sensorWindPin = prefs.getUChar("s_wpin", 0);
-  cfg.sensorLiqModel = prefs.getUChar("s_qmod", 0);
-  cfg.sensorLiqPin1 = prefs.getUChar("s_qp1", 0);
-  cfg.sensorLiqPin2 = prefs.getUChar("s_qp2", 0);
-  cfg.tankEmptyCm = prefs.getUShort("s_tcm", 100);
-  cfg.sensorDs18Pin = prefs.getUChar("s_dsp", 0);
-  cfg.tempOffset = prefs.getFloat("t_off", 0.0f);
-  cfg.sensorSdaPin = prefs.getUChar("s_sda", 0);
-  cfg.sensorSclPin = prefs.getUChar("s_scl", 0);
-  cfg.extI2cSda = prefs.getUChar("es_sda", 0);
-  cfg.extI2cScl = prefs.getUChar("es_scl", 0);
-  for (int i = 0; i < 4; i++) {
-    String p = "es" + String(i);
-    cfg.extSens[i].model = prefs.getUChar((p + "m").c_str(), 0);
-    strlcpy(cfg.extSens[i].alias, prefs.getString((p + "a").c_str(), "").c_str(), SZ_16);
-    cfg.extSens[i].zone = prefs.getUChar((p + "z").c_str(), 2);
-    cfg.extSens[i].onScreen = prefs.getBool((p + "s").c_str(), false);
-    cfg.extSens[i].toLora = prefs.getBool((p + "l").c_str(), false);
-  }
-  cfg.loraEnabled = prefs.getBool("lora_en", false);
-  cfg.loraTxEnabled = prefs.getBool("l_txen", true);
-  cfg.loraUseLdo = prefs.getBool("l_ldo", false);
-  cfg.loraFreq = prefs.getFloat("lora_frq", 869.075);
-  cfg.loraFreqOffset = prefs.getFloat("l_foff", 0.0f);
-  cfg.loraChanNum = prefs.getUChar("l_cnum", 0);
-  cfg.loraCustomModem = prefs.getBool("l_cmod", false);
-  cfg.loraModemPreset = prefs.getUChar("l_pre", 0);
-  cfg.loraBw = prefs.getFloat("l_bw", 250.0f);
-  cfg.loraSf = prefs.getUChar("l_sf", 11);
-  cfg.loraCr = prefs.getUChar("l_cr", 5);
-  cfg.loraRole = prefs.getUChar("l_role", 0);
-  cfg.loraRebroadcast = prefs.getUChar("l_reb", 0);
-  cfg.loraHopLimit = prefs.getUChar("l_hop", 3);
-  cfg.loraBeaconSec = prefs.getUShort("l_bcn", 3600);
-  cfg.loraPosSec = prefs.getUShort("l_pos", 3600);
-  cfg.loraUnlicensed = prefs.getBool("l_unlic", false);
-  cfg.ipAutoPollEnabled = prefs.getBool("ip_apen", true);
-  cfg.ipAutoPollMin = constrain(prefs.getUChar("ip_apmin", 4), 1, 99);
-  cfg.loraUnlicensed = prefs.getBool("l_unlic", false);
-  cfg.loraOkToMqtt = prefs.getBool("l_okmq", true);
-  cfg.loraChanUplink = prefs.getBool("l_cup", true);
-  cfg.loraChanDownlink = prefs.getBool("l_cdn", true);
-  cfg.loraTxPower = prefs.getChar("l_pwr", 20);
-  cfg.loraTcxo = prefs.getUChar("l_tcxo", 1);
-  cfg.loraRxBoost = prefs.getUChar("l_rxb", 2);
-  cfg.loraLdro = prefs.getUChar("l_ldro", 1);
-  strlcpy(cfg.nodeShortName, prefs.getString("n_name", "684c").c_str(), sizeof(cfg.nodeShortName));
-  strlcpy(cfg.nodeLongName, prefs.getString("n_lname", "Meshtastic 684c").c_str(), sizeof(cfg.nodeLongName));
-  strlcpy(cfg.loraChanName, prefs.getString("l_cname", "LongFast").c_str(), sizeof(cfg.loraChanName));
-  strlcpy(cfg.loraChanPsk, prefs.getString("l_cpsk", "AQ==").c_str(), sizeof(cfg.loraChanPsk));
-  strlcpy(cfg.loraPrivKey, prefs.getString("l_priv", "").c_str(), sizeof(cfg.loraPrivKey));
-  strlcpy(cfg.loraPubKey, prefs.getString("l_pub", "").c_str(), sizeof(cfg.loraPubKey));
-  cfg.loraAllowLegacyDm = prefs.getBool("l_legdm", true);
-   cfg.loraCsPin = prefs.getUChar("l_cs", 0);
-  cfg.loraDio1Pin = prefs.getUChar("l_dio1", 0);
-  cfg.loraRstPin = prefs.getUChar("l_rst", 0);
-  cfg.loraBusyPin = prefs.getUChar("l_busy", 0);
-  cfg.loraSckPin = prefs.getUChar("l_sck", 0);
-  cfg.loraMisoPin = prefs.getUChar("l_miso", 0);
-  cfg.loraMosiPin = prefs.getUChar("l_mosi", 0);
-  cfg.loraFemPwrPin = prefs.getUChar("l_fpwr", 0);
-  cfg.loraFemCsdPin = prefs.getUChar("l_fcsd", 0);
-  cfg.loraFemRxPin = prefs.getUChar("l_frx", 0);
-  cfg.loraFemTxPin = prefs.getUChar("l_ftx", 0);
-  cfg.loraVextPin = prefs.getUChar("l_vext", 0);
-  cfg.mqttEnabled = prefs.getBool("mq_en", false);
-  strlcpy(cfg.mqttServer, prefs.getString("mq_srv", "mqtt.meshtastic.org").c_str(), sizeof(cfg.mqttServer));
-  cfg.mqttPort = prefs.getUShort("mq_prt", 1883);
-  strlcpy(cfg.mqttUser, prefs.getString("mq_usr", "meshdev").c_str(), sizeof(cfg.mqttUser));
-  strlcpy(cfg.mqttPass, prefs.getString("mq_pwd", "large4cats").c_str(), sizeof(cfg.mqttPass));
-  strlcpy(cfg.mqttTopic, prefs.getString("mq_top", "msh/RU/#").c_str(), sizeof(cfg.mqttTopic));
-  cfg.mqttBridgeLora = prefs.getBool("mq_br", true);
-  cfg.internalOledEnabled = prefs.getBool("io_en", true);
-  cfg.internalOledMirror = prefs.getBool("io_mir", false);
-  cfg.internalOledBrightness = prefs.getUChar("io_br", 200);
-  cfg.intOledSda = prefs.getUChar("io_sda", 17);
-  cfg.intOledScl = prefs.getUChar("io_scl", 18);
-  cfg.intOledRst = prefs.getUChar("io_rst", 21);
-  cfg.extDispBus = prefs.getUChar("ed_bus", 0);
-  cfg.extDispChip = prefs.getUChar("ed_chip", 0);
-  cfg.extDispColors = prefs.getUChar("ed_col", 3);
-  cfg.mapCropShape = prefs.getUChar("mp_shp", 0);
-  cfg.mapSnapZoom = prefs.getUChar("mp_zm", 0);
-  cfg.proxyType = prefs.getUChar("prx_tp", 0);
-  strlcpy(cfg.proxyHost, prefs.getString("prx_hst", "").c_str(), sizeof(cfg.proxyHost));
-  cfg.proxyPort = prefs.getUShort("prx_prt", 1080);
-  strlcpy(cfg.proxyUser, prefs.getString("prx_usr", "").c_str(), sizeof(cfg.proxyUser));
-  strlcpy(cfg.proxyPass, prefs.getString("prx_pwd", "").c_str(), sizeof(cfg.proxyPass));
-  cfg.wifiSlideEnabled = prefs.getBool("sl_wifi", true);
-  cfg.batSlideEnabled = prefs.getBool("sl_bat", true);
-  cfg.nodesListSlideEnabled = prefs.getBool("sl_ndlst", true);
-  cfg.loraInfoSlideEnabled = prefs.getBool("sl_linfo", true);
-  cfg.extDispW = prefs.getUShort("ed_w", 128);
-  cfg.extDispH = prefs.getUShort("ed_h", 64);
-  cfg.extDispBrightness = prefs.getUChar("ed_br", 220);
-  cfg.extDispSdaMosi = prefs.getUChar("ed_mosi", 0);
-  cfg.extDispSclSclk = prefs.getUChar("ed_sclk", 0);
-  cfg.extDispCs = prefs.getUChar("ed_cs", 0);
-  cfg.extDispDc = prefs.getUChar("ed_dc", 0);
-  cfg.extDispRst = prefs.getUChar("ed_rst", 0);
-  cfg.extDispBl = prefs.getUChar("ed_bl", 0);
+  strlcpy(cfg.apSsid, "Meshtastic-District", sizeof(cfg.apSsid));
+  strlcpy(cfg.apPass, "12345678", sizeof(cfg.apPass));
+  strlcpy(cfg.ntpPool, "ru.pool.ntp.org, ntp.ix.ru, pool.ntp.org", sizeof(cfg.ntpPool));
+  cfg.gmtOffsetSec = 18000;
+  cfg.ntpServerEnabled = true;
+  cfg.wifiTxPower = 1;
+  cfg.manualClockMode = true;
+  cfg.manualClockRetMin = 2;
+  cfg.mascotEmotion = 0;
+  strlcpy(cfg.mascotPhrase, "", sizeof(cfg.mascotPhrase));
+  cfg.pwrLogEnabled = true;
+  cfg.pwrLogDays = 30;
+  cfg.mqttMaxDistKm = -1;
+  strlcpy(cfg.alarmText, "Бодрого утра!", sizeof(cfg.alarmText));
+  cfg.aiGatewayEnabled = true;
+  strlcpy(cfg.pcHostIp, "192.168.1.100", sizeof(cfg.pcHostIp));
+  strlcpy(cfg.aiName, "Джарвис", sizeof(cfg.aiName));
+  cfg.koboldPort = 5001; cfg.bridgePort = 5050; cfg.forwardLoraToVoice = true;
+  strlcpy(cfg.relay1Name, "Свет", sizeof(cfg.relay1Name));
+  strlcpy(cfg.relay2Name, "Реле 2", sizeof(cfg.relay2Name));
+  cfg.gpsBaud = 9600; cfg.coordSource = 2;
+  cfg.fixedLat = 55.1711; cfg.fixedLon = 59.6508; cfg.fixedAlt = 400.0;
+  cfg.tankEmptyCm = 100;
+  cfg.loraTxEnabled = true; cfg.loraFreq = 869.075f; cfg.loraBw = 250.0f; cfg.loraSf = 11; cfg.loraCr = 5;
+  cfg.loraHopLimit = 3; cfg.loraBeaconSec = 3600; cfg.loraPosSec = 3600;
+  cfg.ipAutoPollEnabled = true; cfg.ipAutoPollMin = 4;
+  cfg.loraOkToMqtt = true; cfg.loraChanUplink = true; cfg.loraChanDownlink = true;
+  cfg.loraTxPower = 20; cfg.loraTcxo = 1; cfg.loraRxBoost = 2; cfg.loraLdro = 1;
+  strlcpy(cfg.nodeShortName, "684c", sizeof(cfg.nodeShortName));
+  strlcpy(cfg.nodeLongName, "Meshtastic 684c", sizeof(cfg.nodeLongName));
+  strlcpy(cfg.loraChanName, "LongFast", sizeof(cfg.loraChanName));
+  strlcpy(cfg.loraChanPsk, "AQ==", sizeof(cfg.loraChanPsk));
+  cfg.loraAllowLegacyDm = true;
+  strlcpy(cfg.mqttServer, "mqtt.meshtastic.org", sizeof(cfg.mqttServer));
+  cfg.mqttPort = 1883;
+  strlcpy(cfg.mqttUser, "meshdev", sizeof(cfg.mqttUser));
+  strlcpy(cfg.mqttPass, "large4cats", sizeof(cfg.mqttPass));
+  strlcpy(cfg.mqttTopic, "msh/RU/#", sizeof(cfg.mqttTopic));
+  cfg.mqttBridgeLora = true;
+  cfg.internalOledBrightness = 200; cfg.extDispBrightness = 220;
+  cfg.extDispW = 128; cfg.extDispH = 64; cfg.extDispColors = 3;
+  cfg.proxyPort = 1080; cfg.proxyRouteMask = 0;
+  cfg.wifiSlideEnabled = true; cfg.batSlideEnabled = true; cfg.nodesListSlideEnabled = true; cfg.loraInfoSlideEnabled = true;
+  cfg.faceScreenEnabled = true; cfg.statusScreenEnabled = true; cfg.clockScreenEnabled = true; cfg.ntpScreenEnabled = true;
+  cfg.chatScreenEnabled = true; cfg.calScreenEnabled = true; cfg.analogClockScreenEnabled = true; cfg.analogSecHand = true;
+  cfg.analogBoxPos = 1; cfg.analogLeftFmt = 2; cfg.analogRightFmt = 3;
+  cfg.matrixStatusScreenEnabled = true; cfg.netWeatherSlideEnabled = true;
+  cfg.mapSnapScaleM = 200; cfg.radarScaleM = 1000;
+  cfg.dtnKeepDays = 90; cfg.dtnAutoSyncMeet = true;
+  strlcpy(cfg.mqtt2Server, "mqtt.meshtastic.org", sizeof(cfg.mqtt2Server)); cfg.mqtt2Port = 1883;
+  strlcpy(cfg.mqtt2User, "meshdev", sizeof(cfg.mqtt2User)); strlcpy(cfg.mqtt2Pass, "large4cats", sizeof(cfg.mqtt2Pass));
+  strlcpy(cfg.mqtt2Topic, "msh/RU/#", sizeof(cfg.mqtt2Topic)); cfg.mqtt2BridgeLora = true;
+  cfg.mqtt3Port = 1883; strlcpy(cfg.mqtt3User, "meshdev", sizeof(cfg.mqtt3User)); strlcpy(cfg.mqtt3Pass, "large4cats", sizeof(cfg.mqtt3Pass));
+  strlcpy(cfg.mqtt3Topic, "msh/RU/#", sizeof(cfg.mqtt3Topic)); cfg.mqtt3BridgeLora = true; cfg.mqtt3FailoverPrimary = true;
+  cfg.lora1ChipType = 1; cfg.lora2Freq = 433.075f; cfg.lora2Bw = 250.0f; cfg.lora2Sf = 11; cfg.lora2Cr = 5;
+  cfg.lora2TxPower = 20; cfg.lora2Tcxo = 1; cfg.lora2RxBoost = 2; cfg.lora2Ldro = 1;
+  cfg.lora2BeaconSec = 3600; cfg.lora2PosSec = 3600;
+  strlcpy(cfg.lora2ChanName, "LongFast", sizeof(cfg.lora2ChanName)); strlcpy(cfg.lora2ChanPsk, "AQ==", sizeof(cfg.lora2ChanPsk));
+  cfg.lora2ChanUplink = true; cfg.lora2ChanDownlink = true; cfg.lora2OkToMqtt = true; cfg.loraDualBridge = true;
+  cfg.batDivMult = 4.9f; cfg.solarMaxV = 6.0f; cfg.extBatDivMult = 5.7f; cfg.solarLuxMult = 200.0f;
+  cfg.ledNormPct = 60; cfg.ledErrPct = 88; cfg.nightDimPct = 35;
+  cfg.tftZoomPct = 100; cfg.audioVolPct = 75; cfg.volAlarmPct = 90; cfg.volSysPct = 70; cfg.volAiPct = 80; cfg.volMusicPct = 75;
+  cfg.deepSleepSec = 300; strlcpy(cfg.adminKey, "1234", sizeof(cfg.adminKey)); cfg.adminRssiMin = -55;
 #if CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32H2
-  uint8_t defPrg = 9;
+  cfg.btnPin = 9;
 #else
-  uint8_t defPrg = 0;
+  cfg.btnPin = 0;
 #endif
-  cfg.btnPin = prefs.getUChar("btn_pin", defPrg);
-  cfg.btn5Mode = prefs.getBool("btn5_md", false);
-  cfg.prgExtPin = prefs.getUChar("prg_ext", 0);
-  cfg.menuBtnPin = prefs.getUChar("menu_btn", 0);
-  cfg.upBtnPin = prefs.getUChar("up_btn", 0);
-  cfg.downBtnPin = prefs.getUChar("down_btn", 0);
-  cfg.cleanBootMode = prefs.getBool("cln_bt", false);
-  cfg.cleanSelIdx = prefs.getUChar("cln_sel", 0);
-  cfg.carouselSec = prefs.getUShort("car_sec", 0);
-  cfg.faceScreenEnabled = prefs.getBool("sc_face", true);
-  cfg.statusScreenEnabled = prefs.getBool("sc_stat", true);
-  cfg.clockScreenEnabled = prefs.getBool("sc_clk", true);
-  cfg.ntpScreenEnabled = prefs.getBool("sc_ntp", true);
-  cfg.chatScreenEnabled = prefs.getBool("sc_chat", true);
-  cfg.calScreenEnabled = prefs.getBool("sc_cal", true);
-  cfg.analogClockScreenEnabled = prefs.getBool("sc_aclk", true);
-  cfg.analogSecHand = prefs.getBool("ac_sec", true);
-  cfg.analogSkin = prefs.getUChar("ac_skin", 0);
-  cfg.analogShape = prefs.getUChar("ac_shp", 0);
-  cfg.analogBoxPos = prefs.getUChar("ac_bpos", 1);
-  cfg.analogTopFmt = prefs.getUChar("ac_top", 0);
-  cfg.analogBotFmt = prefs.getUChar("ac_bot", 0);
-  cfg.analogLeftFmt = prefs.getUChar("ac_lft", 2);
-  cfg.analogRightFmt = prefs.getUChar("ac_rgt", 3);
-  cfg.netWeatherSlideEnabled = prefs.getBool("sc_nwet", true);
-  cfg.radarMapBg = prefs.getBool("rad_mbg", false);
-  cfg.dtnKeepDays = prefs.getUShort("dtn_days", 90);
-  cfg.dtnAutoSyncMeet = prefs.getBool("dtn_sync", true);
-  cfg.mqtt2Enabled = prefs.getBool("mq2_en", false);
-  cfg.mqtt2BridgeLora = prefs.getBool("mq2_br", true);
-  strlcpy(cfg.mqtt2Server, prefs.getString("mq2_srv", "mqtt.meshtastic.org").c_str(), sizeof(cfg.mqtt2Server));
-  cfg.mqtt2Port = prefs.getUShort("mq2_prt", 1883);
-  strlcpy(cfg.mqtt2User, prefs.getString("mq2_usr", "meshdev").c_str(), sizeof(cfg.mqtt2User));
-  strlcpy(cfg.mqtt2Pass, prefs.getString("mq2_pas", "large4cats").c_str(), sizeof(cfg.mqtt2Pass));
-  strlcpy(cfg.mqtt2Topic, prefs.getString("mq2_top", "msh/RU/#").c_str(), sizeof(cfg.mqtt2Topic));
-  cfg.mqtt3Mode = prefs.getUChar("mq3_md", 0);
-  cfg.mqtt3BridgeLora = prefs.getBool("mq3_br", true);
-  cfg.mqtt3FailoverPrimary = prefs.getBool("mq3_fo", true);
-  strlcpy(cfg.mqtt3Server, prefs.getString("mq3_srv", "").c_str(), sizeof(cfg.mqtt3Server));
-  cfg.mqtt3Port = prefs.getUShort("mq3_prt", 1883);
-  strlcpy(cfg.mqtt3User, prefs.getString("mq3_usr", "meshdev").c_str(), sizeof(cfg.mqtt3User));
-  strlcpy(cfg.mqtt3Pass, prefs.getString("mq3_pas", "large4cats").c_str(), sizeof(cfg.mqtt3Pass));
-  strlcpy(cfg.mqtt3Topic, prefs.getString("mq3_top", "msh/RU/#").c_str(), sizeof(cfg.mqtt3Topic));
-  cfg.wiredNetMode = prefs.getUChar("wn_md", 0);
-  cfg.ethCsPin = prefs.getUChar("eth_cs", 0);
-  cfg.ethIntPin = prefs.getUChar("eth_int", 0);
-  cfg.ethRstPin = prefs.getUChar("eth_rst", 0);
-  cfg.usbNetMode = prefs.getUChar("usb_net", 0);
-  cfg.lora2Enabled = prefs.getBool("l2_en", false);
-  cfg.lora2TxEnabled = prefs.getBool("l2_txen", true);
-  cfg.lora2UseLdo = prefs.getBool("l2_ldo", false);
-  cfg.loraDualBridge = prefs.getBool("l_dbr", true);
-  cfg.lora1ChipType = prefs.getUChar("l1_chip", 1);
-  cfg.lora2ChipType = prefs.getUChar("l2_chip", 0);
-  cfg.lora2Role = prefs.getUChar("l2_role", 0);
-  cfg.lora2Rebroadcast = prefs.getUChar("l2_reb", 0);
-  cfg.lora2BeaconSec = prefs.getUShort("l2_bcn", 3600);
-  cfg.lora2PosSec = prefs.getUShort("l2_pos", 3600);
-  cfg.lora2TelMin = prefs.getUShort("l2_tmin", 0);
-  strlcpy(cfg.lora2ChanName, prefs.getString("l2_cname", "LongFast").c_str(), sizeof(cfg.lora2ChanName));
-  strlcpy(cfg.lora2ChanPsk, prefs.getString("l2_cpsk", "AQ==").c_str(), sizeof(cfg.lora2ChanPsk));
-  cfg.lora2ChanUplink = prefs.getBool("l2_cupl", true);
-  cfg.lora2ChanDownlink = prefs.getBool("l2_cdwl", true);
-  cfg.lora2OkToMqtt = prefs.getBool("l2_okmq", true);
-  cfg.lora2Freq = prefs.getFloat("l2_frq", 433.075f);
-  cfg.lora2FreqOffset = prefs.getFloat("l2_foff", 0.0f);
-  cfg.lora2ChanNum = prefs.getUChar("l2_cnum", 0);
-  cfg.lora2CustomModem = prefs.getBool("l2_cmod", false);
-  cfg.lora2ModemPreset = prefs.getUChar("l2_pre", 0);
-  cfg.lora2Bw = prefs.getFloat("l2_bw", 250.0f);
-  cfg.lora2Sf = prefs.getUChar("l2_sf", 11);
-  cfg.lora2Cr = prefs.getUChar("l2_cr", 5);
-  cfg.lora2TxPower = prefs.getChar("l2_pwr", 20);
-  cfg.lora2Tcxo = prefs.getUChar("l2_tcxo", 1);
-  cfg.lora2RxBoost = prefs.getUChar("l2_rxb", 2);
-  cfg.lora2Ldro = prefs.getUChar("l2_ldro", 1);
-  cfg.lora2CsPin = prefs.getUChar("l2_cs", 0);
-  cfg.lora2Dio1Pin = prefs.getUChar("l2_dio1", 0);
-  cfg.lora2RstPin = prefs.getUChar("l2_rst", 0);
-  cfg.lora2BusyPin = prefs.getUChar("l2_busy", 0);
-  cfg.lora2SckPin = prefs.getUChar("l2_sck", 0);
-  cfg.lora2MisoPin = prefs.getUChar("l2_miso", 0);
-  cfg.lora2MosiPin = prefs.getUChar("l2_mosi", 0);
-  cfg.lora2FemPwrPin = prefs.getUChar("l2_fpwr", 0);
-  cfg.lora2FemCsdPin = prefs.getUChar("l2_fcsd", 0);
-  cfg.lora2FemRxPin = prefs.getUChar("l2_frx", 0);
-  cfg.lora2FemTxPin = prefs.getUChar("l2_ftx", 0);
-  cfg.matrixStatusScreenEnabled = prefs.getBool("sc_mtx34", true);
-  cfg.mapScreenEnabled = prefs.getBool("sc_map", false);
-  cfg.mapSnapLat = prefs.getDouble("mp_lat", 0.0);
-  cfg.mapSnapLon = prefs.getDouble("mp_lon", 0.0);
-  cfg.mapSnapScaleM = prefs.getUShort("mp_sc", 200);
-  cfg.radarScreenEnabled = prefs.getBool("sc_rad", false);
-  cfg.radarScaleM = prefs.getUShort("rad_sc", 1000);
-  cfg.radarFilter = prefs.getUChar("rad_flt", 0);
-  strlcpy(cfg.radarTargetId, prefs.getString("rad_tgt", "").c_str(), sizeof(cfg.radarTargetId));
-  cfg.compassModel = prefs.getUChar("cmp_mod", 0);
-  cfg.magDeclination = prefs.getFloat("mag_dec", 0.0f);
-  cfg.magMountOffset = prefs.getShort("mag_off", 0);
-  cfg.extBatEnabled = prefs.getBool("ebat_en", false);
-  cfg.extBatAdcPin = prefs.getUChar("ebat_p", 0);
-  cfg.extBatDivMult = prefs.getFloat("ebat_m", 5.70f);
-  cfg.ledLoraPin = prefs.getUChar("ld_lora", 35);
-  cfg.ledTimerPin = prefs.getUChar("ld_tmr", 0);
-  cfg.ledTempPin = prefs.getUChar("ld_tmp", 0);
-  cfg.ledAlarmPin = prefs.getUChar("ld_alm", 0);
-  cfg.ledNet24Pin = prefs.getUChar("ld_n24", 0);
-  cfg.ledGpsPin = prefs.getUChar("ld_gps", 0);
-  cfg.ledMqttPin = prefs.getUChar("ld_mqt", 0);
-  cfg.rgbMode = prefs.getUChar("rgb_mod", 0);
-  cfg.rgbRPin = prefs.getUChar("rgb_r", 0);
-  cfg.rgbGPin = prefs.getUChar("rgb_g", 0);
-  cfg.rgbBPin = prefs.getUChar("rgb_b", 0);
-  cfg.usbDetectPin = prefs.getUChar("p_usb", 0);
-  cfg.solarAdcPin = prefs.getUChar("p_sol", 0);
-  cfg.solarMaxV = prefs.getFloat("v_sol", 6.0f);
-  cfg.batAdcPin = prefs.getUChar("p_bat", 0);
-  cfg.batDivMult = prefs.getFloat("m_bat", 4.9f);
-  cfg.batProfile = prefs.getUChar("b_prof", 0);
-  cfg.batCustomMin = prefs.getFloat("b_vmin", 3.25f);
-  cfg.batCustomMax = prefs.getFloat("b_vmax", 4.20f);
-  cfg.ledNormPct = prefs.getUChar("ld_nrm", 60);
-  cfg.ledErrPct = prefs.getUChar("ld_err", 88);
-  cfg.nightDimPct = prefs.getUChar("nt_dim", 35);
-  strlcpy(cfg.savedLoraIds, prefs.getString("l_ids", "").c_str(), sizeof(cfg.savedLoraIds));
-  strlcpy(cfg.relayLoraIds, prefs.getString("r_ids", "").c_str(), sizeof(cfg.relayLoraIds));
-  cfg.enabledModulesMask = prefs.getUShort("mod_msk", 0);
-  cfg.pca9685Enabled = prefs.getBool("pca_en", false);
-  cfg.mcp23017Enabled = prefs.getBool("mcp_en", false);
-  cfg.ledWifiPin = prefs.getUChar("ld_wf", 0);
-  cfg.ledBlePin = prefs.getUChar("ld_bl", 0);
-  cfg.ledUsbPin = prefs.getUChar("ld_usb", 0);
-  cfg.ledChgPin = prefs.getUChar("ld_chg", 0);
-  cfg.ledBatPin = prefs.getUChar("ld_bat", 0);
-  cfg.ledAiPin = prefs.getUChar("ld_ai", 0);
-  cfg.ledNetPin = prefs.getUChar("ld_net", 0);
-  cfg.ledExtBatPin = prefs.getUChar("ld_ebat", 0);
-  cfg.ledSolarPin = prefs.getUChar("ld_sol", 0);
-  for (int i = 0; i < 14; i++) {
-    cfg.ledPin2[i] = prefs.getUChar(("ld2_" + String(i)).c_str(), 0);
-    cfg.ledPol[i] = prefs.getUChar(("ldp_" + String(i)).c_str(), 0);
-  }
-  cfg.solarMode = prefs.getUChar("sol_mod", 0);
-  cfg.solarLuxMult = prefs.getFloat("sol_lux", 200.0f);
-  strlcpy(cfg.hwPresetId, prefs.getString("hw_pre", "").c_str(), sizeof(cfg.hwPresetId));
-  for (int i = 0; i < 8; i++) {
-    cfg.relayPins[i] = prefs.getUChar(("rl_p" + String(i)).c_str(), 0);
-    strlcpy(cfg.relayNames[i], prefs.getString(("rl_n" + String(i)).c_str(), ("Реле " + String(i + 1)).c_str()).c_str(), SZ_16);
-    cfg.relayModes[i] = prefs.getUChar(("rl_m" + String(i)).c_str(), 0);
-    cfg.relayInv[i] = prefs.getBool(("rl_i" + String(i)).c_str(), false);
-  }
-  cfg.tftCropX = prefs.getUShort("tf_x", 0);
-  cfg.tftCropY = prefs.getUShort("tf_y", 0);
-  cfg.tftCropW = prefs.getUShort("tf_w", 0);
-  cfg.tftCropH = prefs.getUShort("tf_h", 0);
-  cfg.tftZoomPct = prefs.getUChar("tf_zm", 100);
-  cfg.intOledSleepMode = prefs.getUChar("io_slp", 0);
-  cfg.weatherZone = prefs.getUChar("w_zone", 0);
-  cfg.i2sBclkPin = prefs.getUChar("i2s_b", 0);
-  cfg.i2sLrcPin = prefs.getUChar("i2s_l", 0);
-  cfg.i2sDinPin = prefs.getUChar("i2s_d", 0);
-  cfg.audioVolPct = prefs.getUChar("au_vol", 75);
-  cfg.volAlarmPct = prefs.getUChar("v_alm", 90);
-  cfg.volSysPct = prefs.getUChar("v_sys", 70);
-  cfg.volAiPct = prefs.getUChar("v_ai", 80);
-  cfg.volMusicPct = prefs.getUChar("v_mus", 75);
-  cfg.deepSleepEnabled = prefs.getBool("ds_en", false);
-  cfg.deepSleepSec = prefs.getUShort("ds_sec", 300);
-  cfg.sdCsPin = prefs.getUChar("sd_cs", 0);
-  cfg.guestPortalEnabled = prefs.getBool("gp_en", false);
-  strlcpy(cfg.adminKey, prefs.getString("adm_k", "1234").c_str(), sizeof(cfg.adminKey));
-  cfg.adminRssiMin = prefs.getChar("adm_rs", -55);
-  prefs.getBytes("car_bin", &cfg.car, sizeof(AutoConfig));
-  bool hasNvsMarker = prefs.getBool("cfg_ok", false);
-  prefs.end();
-  auto isChipPinBad = [](uint8_t p) -> bool {
-    if (p == 0 || p == 255) return false;
-#if CONFIG_IDF_TARGET_ESP32S3
-    return (p >= 26 && p <= 32) || (p > 48 && p < 100);
-#elif CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C6
-    return (p >= 11 && p <= 17) || (p > 23 && p < 100);
-#else
-    return (p >= 6 && p <= 11) || (p > 39 && p < 100);
-#endif
-  };
   fs::FS* fs = getFlashFs();
-  if (fs) {
-    if (fs->exists("/config.bin")) fs->remove("/config.bin");
-    if (!hasNvsMarker && fs->exists("/config.bak")) {
-      File fb = fs->open("/config.bak", FILE_READ);
-      while (fb && fb.available()) {
-        String ln = fb.readStringUntil('\n'); ln.trim();
-        int eq = ln.indexOf('='); if (eq <= 0) continue;
-        String k = ln.substring(0, eq), v = ln.substring(eq + 1);
-        if (k == "w_ssid") strlcpy(cfg.wifiSsid, v.c_str(), sizeof(cfg.wifiSsid));
-        else if (k == "w_pass") strlcpy(cfg.wifiPass, v.c_str(), sizeof(cfg.wifiPass));
-        else if (k == "ap_ssid") strlcpy(cfg.apSsid, v.c_str(), sizeof(cfg.apSsid));
-        else if (k == "r24") cfg.radio24Mode = constrain(v.toInt(), 0, 2);
-        else if (k == "io_en") cfg.internalOledEnabled = (v.toInt() != 0);
-        else if (k == "io_sda") cfg.intOledSda = v.toInt();
-        else if (k == "io_scl") cfg.intOledScl = v.toInt();
-        else if (k == "io_rst") cfg.intOledRst = v.toInt();
-        else if (k == "btn") cfg.btnPin = v.toInt();
-        else if (k == "hw_pre") strlcpy(cfg.hwPresetId, v.c_str(), sizeof(cfg.hwPresetId));
-        else if (k == "l_en") cfg.loraEnabled = (v.toInt() != 0);
-        else if (k == "l_frq") cfg.loraFreq = v.toFloat();
-        else if (k == "mq_en") cfg.mqttEnabled = (v.toInt() != 0);
-        else if (k == "mq_srv") strlcpy(cfg.mqttServer, v.c_str(), sizeof(cfg.mqttServer));
-        else if (k == "mq_top") strlcpy(cfg.mqttTopic, v.c_str(), sizeof(cfg.mqttTopic));
-      }
-      if (fb) fb.close();
-    }
-  }
-  if (cfg.radio24Mode > 2) cfg.radio24Mode = 0;
-  if (strlen(cfg.apSsid) == 0) strlcpy(cfg.apSsid, "Meshtastic-District", sizeof(cfg.apSsid));
-  if (strlen(cfg.apPass) < 8) strlcpy(cfg.apPass, "12345678", sizeof(cfg.apPass));
-  if (isChipPinBad(cfg.btnPin)) cfg.btnPin = 0;
-  if (isChipPinBad(cfg.intOledSda) || isChipPinBad(cfg.intOledScl)) { cfg.intOledSda = 17; cfg.intOledScl = 18; cfg.intOledRst = 21; }
-  if (cfg.intOledSda == 0 && cfg.sensorSdaPin > 0 && !isChipPinBad(cfg.sensorSdaPin)) { cfg.intOledSda = cfg.sensorSdaPin; cfg.intOledScl = cfg.sensorSclPin; }
-  if (cfg.intOledRst == 0 && cfg.intOledSda == 17) cfg.intOledRst = 21;
-  if (cfg.internalOledBrightness < 30) cfg.internalOledBrightness = 200;
-  if (isChipPinBad(cfg.sensorSdaPin)) cfg.sensorSdaPin = 0;
-  if (isChipPinBad(cfg.sensorSclPin)) cfg.sensorSclPin = 0;
-  if (cfg.alarmHour > 23) cfg.alarmHour = 7;
-  if (cfg.alarmMin > 59) cfg.alarmMin = 30;
-  if (cfg.ipAutoPollMin == 0) cfg.ipAutoPollMin = 4;
-  if (!hasNvsMarker) {
+  bool hasJson = (fs && fs->exists("/config/06_assistant_net.json"));
+  if (!hasJson) {
     cfg.cleanBootMode = true;
     cfg.cleanSelIdx = state.hasHwWifi ? 0 : 1;
     cfg.radio24Mode = state.hasHwWifi ? 0 : (state.hasHwBle ? 1 : 2);
-    cfg.ledLoraPin = 0; cfg.intOledSda = 0; cfg.intOledScl = 0; cfg.intOledRst = 0;
-    cfg.internalOledEnabled = false; cfg.loraEnabled = false; cfg.mqttEnabled = false; cfg.gpsEnabled = false;
-    saveConfig();
   }
 }
 
 void saveConfig() {
-  prefs.begin("mesh_ai_hub", false);
-  prefs.putInt("gmt_off", cfg.gmtOffsetSec);
-  prefs.putFloat("mag_dec", cfg.magDeclination);
-  prefs.putUChar("lnc_pin", cfg.launcherBtnPin);
-  prefs.putBool("lnc_scr", cfg.launcherScreenEnabled);
-  prefs.putUChar("crd_src", cfg.coordSource);
-  prefs.putDouble("fix_lat", cfg.fixedLat);
-  prefs.putDouble("fix_lon", cfg.fixedLon);
-  prefs.putFloat("fix_alt", cfg.fixedAlt);
-  prefs.putString("w_ssid", cfg.wifiSsid);
-  prefs.putString("w_pass", cfg.wifiPass);
-  prefs.putString("ap_ssid", cfg.apSsid);
-  prefs.putString("ap_pass", cfg.apPass);
-  prefs.putString("ntp_pool", cfg.ntpPool);
-  prefs.putInt("gmt_off", cfg.gmtOffsetSec);
-  prefs.putBool("ntp_srv", cfg.ntpServerEnabled);
-  prefs.putBool("imp_u", cfg.imperialUnits);
-  prefs.putUChar("r24_mode", cfg.radio24Mode);
-  prefs.putUChar("wf_pwr", cfg.wifiTxPower);
-  prefs.putBool("wf_lr", cfg.wifiLongRange);
-  prefs.putBool("man_car2", cfg.manualCarousel);
-  prefs.putBool("man_clk", cfg.manualClockMode);
-  prefs.putUChar("man_cret", cfg.manualClockRetMin);
-  prefs.putBool("inv_dsp", cfg.invertDisplay);
-  prefs.putUChar("lnc_btn", cfg.launcherBtnPin);
-  prefs.putBool("lnc_scr", cfg.launcherScreenEnabled);
-  prefs.putUChar("tch_tp", cfg.touchType);
-  prefs.putUChar("tch_p1", cfg.touchPin1);
-  prefs.putUChar("tch_p2", cfg.touchPin2);
-  prefs.putUChar("tch_p3", cfg.touchPin3);
-  prefs.putUChar("tch_p4", cfg.touchPin4);
-  prefs.putUChar("tch_rot", cfg.touchRot);
-  prefs.putUChar("m_emo", cfg.mascotEmotion);
-  prefs.putString("m_phr", cfg.mascotPhrase);
-  prefs.putUChar("buz_pin", cfg.buzzerPin);
-  prefs.putBool("al_en", cfg.alarmEnabled);
-  prefs.putUChar("al_h", cfg.alarmHour);
-  prefs.putUChar("al_m", cfg.alarmMin);
-  prefs.putUChar("al_days", cfg.alarmDaysMask);
-  prefs.putString("al_txt", cfg.alarmText);
-  prefs.putBool("ai_en", cfg.aiGatewayEnabled);
-  prefs.putString("pc_ip", cfg.pcHostIp);
-  prefs.putString("ai_name", cfg.aiName);
-  prefs.putUShort("kb_port", cfg.koboldPort);
-  prefs.putUShort("br_port", cfg.bridgePort);
-  prefs.putBool("fw_voice", cfg.forwardLoraToVoice);
-  prefs.putUChar("r1_pin", cfg.relay1Pin);
-  prefs.putString("r1_name", cfg.relay1Name);
-  prefs.putUChar("r2_pin", cfg.relay2Pin);
-  prefs.putString("r2_name", cfg.relay2Name);
-  prefs.putBool("gps_en", cfg.gpsEnabled);
-  prefs.putUChar("gps_pwr", cfg.gpsPwrPin);
-  prefs.putUChar("gps_rx", cfg.gpsRxPin);
-  prefs.putUChar("gps_tx", cfg.gpsTxPin);
-  prefs.putUInt("gps_baud", cfg.gpsBaud);
-  prefs.putUChar("c_src", cfg.coordSource);
-  prefs.putDouble("f_lat", cfg.fixedLat);
-  prefs.putDouble("f_lon", cfg.fixedLon);
-  prefs.putFloat("f_alt", cfg.fixedAlt);
-  prefs.putUChar("s_baro", cfg.sensorBaroModel);
-  prefs.putUChar("s_hum", cfg.sensorHumModel);
-  prefs.putUChar("s_lmod", cfg.sensorLightModel);
-  prefs.putUChar("s_lpin", cfg.sensorLightPin);
-  prefs.putUChar("s_wmod", cfg.sensorWindModel);
-  prefs.putUChar("s_wpin", cfg.sensorWindPin);
-  prefs.putUChar("s_qmod", cfg.sensorLiqModel);
-  prefs.putUChar("s_qp1", cfg.sensorLiqPin1);
-  prefs.putUChar("s_qp2", cfg.sensorLiqPin2);
-  prefs.putUShort("s_tcm", cfg.tankEmptyCm);
-  prefs.putUChar("s_dsp", cfg.sensorDs18Pin);
-  prefs.putFloat("t_off", cfg.tempOffset);
-  prefs.putUChar("s_sda", cfg.sensorSdaPin);
-  prefs.putUChar("s_scl", cfg.sensorSclPin);
-  prefs.putUChar("es_sda", cfg.extI2cSda);
-  prefs.putUChar("es_scl", cfg.extI2cScl);
-  for (int i = 0; i < 4; i++) {
-    String p = "es" + String(i);
-    prefs.putUChar((p + "m").c_str(), cfg.extSens[i].model);
-    prefs.putString((p + "a").c_str(), cfg.extSens[i].alias);
-    prefs.putUChar((p + "z").c_str(), cfg.extSens[i].zone);
-    prefs.putBool((p + "s").c_str(), cfg.extSens[i].onScreen);
-    prefs.putBool((p + "l").c_str(), cfg.extSens[i].toLora);
-  }
-  prefs.putBool("lora_en", cfg.loraEnabled);
-  prefs.putBool("l_txen", cfg.loraTxEnabled);
-  prefs.putBool("l_ldo", cfg.loraUseLdo);
-  prefs.putFloat("lora_frq", cfg.loraFreq);
-  prefs.putFloat("l_foff", cfg.loraFreqOffset);
-  prefs.putUChar("l_cnum", cfg.loraChanNum);
-  prefs.putBool("l_cmod", cfg.loraCustomModem);
-  prefs.putUChar("l_pre", cfg.loraModemPreset);
-  prefs.putFloat("l_bw", cfg.loraBw);
-  prefs.putUChar("l_sf", cfg.loraSf);
-  prefs.putUChar("l_cr", cfg.loraCr);
-  prefs.putUChar("l_role", cfg.loraRole);
-  prefs.putUChar("l_reb", cfg.loraRebroadcast);
-  prefs.putUChar("l_hop", cfg.loraHopLimit);
-  prefs.putUShort("l_bcn", cfg.loraBeaconSec);
-  prefs.putUShort("l_pos", cfg.loraPosSec);
-  prefs.putUShort("l_tmin", cfg.loraTelMin);
-  prefs.putBool("ip_apen", cfg.ipAutoPollEnabled);
-  prefs.putUChar("ip_apmin", cfg.ipAutoPollMin);
-  prefs.putBool("l_unlic", cfg.loraUnlicensed);
-  prefs.putBool("l_okmq", cfg.loraOkToMqtt);
-  prefs.putBool("l_cup", cfg.loraChanUplink);
-  prefs.putBool("l_cdn", cfg.loraChanDownlink);
-  prefs.putChar("l_pwr", cfg.loraTxPower);
-  prefs.putUChar("l_tcxo", cfg.loraTcxo);
-  prefs.putUChar("l_rxb", cfg.loraRxBoost);
-  prefs.putUChar("l_ldro", cfg.loraLdro);
-  prefs.putString("n_name", cfg.nodeShortName);
-  prefs.putString("n_lname", cfg.nodeLongName);
-  prefs.putString("l_cname", cfg.loraChanName);
-  prefs.putString("l_cpsk", cfg.loraChanPsk);
-  prefs.putString("l_priv", cfg.loraPrivKey);
-  prefs.putString("l_pub", cfg.loraPubKey);
-  prefs.putBool("l_legdm", cfg.loraAllowLegacyDm);
-  prefs.putUChar("l_cs", cfg.loraCsPin);
-  prefs.putUChar("l_dio1", cfg.loraDio1Pin);
-  prefs.putUChar("l_rst", cfg.loraRstPin);
-  prefs.putUChar("l_busy", cfg.loraBusyPin);
-  prefs.putUChar("l_sck", cfg.loraSckPin);
-  prefs.putUChar("l_miso", cfg.loraMisoPin);
-  prefs.putUChar("l_mosi", cfg.loraMosiPin);
-  prefs.putUChar("l_fpwr", cfg.loraFemPwrPin);
-  prefs.putUChar("l_fcsd", cfg.loraFemCsdPin);
-  prefs.putUChar("l_frx", cfg.loraFemRxPin);
-  prefs.putUChar("l_ftx", cfg.loraFemTxPin);
-  prefs.putUChar("l_vext", cfg.loraVextPin);
-  prefs.putBool("mq_en", cfg.mqttEnabled);
-  prefs.putString("mq_srv", cfg.mqttServer);
-  prefs.putUShort("mq_prt", cfg.mqttPort);
-  prefs.putString("mq_usr", cfg.mqttUser);
-  prefs.putString("mq_pwd", cfg.mqttPass);
-  prefs.putString("mq_top", cfg.mqttTopic);
-  prefs.putBool("mq_br", cfg.mqttBridgeLora);
-  prefs.putBool("io_en", cfg.internalOledEnabled);
-  prefs.putBool("io_mir", cfg.internalOledMirror);
-  prefs.putUChar("io_br", cfg.internalOledBrightness);
-  prefs.putUChar("io_sda", cfg.intOledSda);
-  prefs.putUChar("io_scl", cfg.intOledScl);
-  prefs.putUChar("io_rst", cfg.intOledRst);
-  prefs.putUChar("ed_bus", cfg.extDispBus);
-  prefs.putUChar("ed_chip", cfg.extDispChip);
-  prefs.putUChar("ed_col", cfg.extDispColors);
-  prefs.putUChar("mp_shp", cfg.mapCropShape);
-  prefs.putUChar("mp_zm", cfg.mapSnapZoom);
-  prefs.putUChar("prx_tp", cfg.proxyType);
-  prefs.putString("prx_hst", cfg.proxyHost);
-  prefs.putUShort("prx_prt", cfg.proxyPort);
-  prefs.putString("prx_usr", cfg.proxyUser);
-  prefs.putString("prx_pwd", cfg.proxyPass);
-  prefs.putBool("sl_wifi", cfg.wifiSlideEnabled);
-  prefs.putBool("sl_bat", cfg.batSlideEnabled);
-  prefs.putBool("sl_ndlst", cfg.nodesListSlideEnabled);
-  prefs.putBool("sl_linfo", cfg.loraInfoSlideEnabled);
-  prefs.putUShort("ed_w", cfg.extDispW);
-  prefs.putUShort("ed_h", cfg.extDispH);
-  prefs.putUChar("ed_br", cfg.extDispBrightness);
-  prefs.putUChar("ed_mosi", cfg.extDispSdaMosi);
-  prefs.putUChar("ed_sclk", cfg.extDispSclSclk);
-  prefs.putUChar("ed_cs", cfg.extDispCs);
-  prefs.putUChar("ed_dc", cfg.extDispDc);
-  prefs.putUChar("ed_rst", cfg.extDispRst);
-  prefs.putUChar("ed_bl", cfg.extDispBl);
-  prefs.putUChar("btn_pin", cfg.btnPin);
-  prefs.putBool("btn5_md", cfg.btn5Mode);
-  prefs.putUChar("prg_ext", cfg.prgExtPin);
-  prefs.putUChar("menu_btn", cfg.menuBtnPin);
-  prefs.putUChar("up_btn", cfg.upBtnPin);
-  prefs.putUChar("down_btn", cfg.downBtnPin);
-  prefs.putBool("cln_bt", cfg.cleanBootMode);
-  prefs.putUChar("cln_sel", cfg.cleanSelIdx);
-  prefs.putUShort("car_sec", cfg.carouselSec);
-
-  prefs.putBool("sc_face", cfg.faceScreenEnabled);
-  prefs.putBool("sc_stat", cfg.statusScreenEnabled);
-  prefs.putBool("sc_clk", cfg.clockScreenEnabled);
-  prefs.putBool("sc_ntp", cfg.ntpScreenEnabled);
-  prefs.putBool("sc_chat", cfg.chatScreenEnabled);
-  prefs.putBool("sc_cal", cfg.calScreenEnabled);
-  prefs.putBool("sc_aclk", cfg.analogClockScreenEnabled);
-  prefs.putBool("ac_sec", cfg.analogSecHand);
-  prefs.putUChar("ac_skin", cfg.analogSkin);
-  prefs.putUChar("ac_shp", cfg.analogShape);
-  prefs.putUChar("ac_bpos", cfg.analogBoxPos);
-  prefs.putUChar("ac_top", cfg.analogTopFmt);
-  prefs.putUChar("ac_bot", cfg.analogBotFmt);
-  prefs.putUChar("ac_lft", cfg.analogLeftFmt);
-  prefs.putUChar("ac_rgt", cfg.analogRightFmt);
-  prefs.putBool("sc_nwet", cfg.netWeatherSlideEnabled);
-  prefs.putBool("rad_mbg", cfg.radarMapBg);
-  prefs.putUShort("dtn_days", cfg.dtnKeepDays);
-  prefs.putBool("dtn_sync", cfg.dtnAutoSyncMeet);
-  prefs.putBool("mq2_en", cfg.mqtt2Enabled);
-  prefs.putBool("mq2_br", cfg.mqtt2BridgeLora);
-  prefs.putString("mq2_srv", cfg.mqtt2Server);
-  prefs.putUShort("mq2_prt", cfg.mqtt2Port);
-  prefs.putString("mq2_usr", cfg.mqtt2User);
-  prefs.putString("mq2_pas", cfg.mqtt2Pass);
-  prefs.putString("mq2_top", cfg.mqtt2Topic);
-  prefs.putUChar("mq3_md", cfg.mqtt3Mode);
-  prefs.putBool("mq3_br", cfg.mqtt3BridgeLora);
-  prefs.putBool("mq3_fo", cfg.mqtt3FailoverPrimary);
-  prefs.putString("mq3_srv", cfg.mqtt3Server);
-  prefs.putUShort("mq3_prt", cfg.mqtt3Port);
-  prefs.putString("mq3_usr", cfg.mqtt3User);
-  prefs.putString("mq3_pas", cfg.mqtt3Pass);
-  prefs.putString("mq3_top", cfg.mqtt3Topic);
-  prefs.putUChar("wn_md", cfg.wiredNetMode);
-  prefs.putUChar("eth_cs", cfg.ethCsPin);
-  prefs.putUChar("eth_int", cfg.ethIntPin);
-  prefs.putUChar("eth_rst", cfg.ethRstPin);
-  prefs.putUChar("usb_net", cfg.usbNetMode);
-  prefs.putBool("l2_en", cfg.lora2Enabled);
-  prefs.putBool("l2_txen", cfg.lora2TxEnabled);
-  prefs.putBool("l2_ldo", cfg.lora2UseLdo);
-  prefs.putBool("l_dbr", cfg.loraDualBridge);
-  prefs.putUChar("l1_chip", cfg.lora1ChipType);
-  prefs.putUChar("l2_chip", cfg.lora2ChipType);
-  prefs.putUChar("l2_role", cfg.lora2Role);
-  prefs.putUChar("l2_reb", cfg.lora2Rebroadcast);
-  prefs.putUShort("l2_bcn", cfg.lora2BeaconSec);
-  prefs.putUShort("l2_pos", cfg.lora2PosSec);
-  prefs.putUShort("l2_tmin", cfg.lora2TelMin);
-  prefs.putString("l2_cname", cfg.lora2ChanName);
-  prefs.putString("l2_cpsk", cfg.lora2ChanPsk);
-  prefs.putBool("l2_cupl", cfg.lora2ChanUplink);
-  prefs.putBool("l2_cdwl", cfg.lora2ChanDownlink);
-  prefs.putBool("l2_okmq", cfg.lora2OkToMqtt);
-  prefs.putFloat("l2_frq", cfg.lora2Freq);
-  prefs.putFloat("l2_foff", cfg.lora2FreqOffset);
-  prefs.putUChar("l2_cnum", cfg.lora2ChanNum);
-  prefs.putBool("l2_cmod", cfg.lora2CustomModem);
-  prefs.putUChar("l2_pre", cfg.lora2ModemPreset);
-  prefs.putFloat("l2_bw", cfg.lora2Bw);
-  prefs.putUChar("l2_sf", cfg.lora2Sf);
-  prefs.putUChar("l2_cr", cfg.lora2Cr);
-  prefs.putChar("l2_pwr", cfg.lora2TxPower);
-  prefs.putUChar("l2_tcxo", cfg.lora2Tcxo);
-  prefs.putUChar("l2_rxb", cfg.lora2RxBoost);
-  prefs.putUChar("l2_ldro", cfg.lora2Ldro);
-  prefs.putUChar("l2_cs", cfg.lora2CsPin);
-  prefs.putUChar("l2_dio1", cfg.lora2Dio1Pin);
-  prefs.putUChar("l2_rst", cfg.lora2RstPin);
-  prefs.putUChar("l2_busy", cfg.lora2BusyPin);
-  prefs.putUChar("l2_sck", cfg.lora2SckPin);
-  prefs.putUChar("l2_miso", cfg.lora2MisoPin);
-  prefs.putUChar("l2_mosi", cfg.lora2MosiPin);
-  prefs.putUChar("l2_fpwr", cfg.lora2FemPwrPin);
-  prefs.putUChar("l2_fcsd", cfg.lora2FemCsdPin);
-  prefs.putUChar("l2_frx", cfg.lora2FemRxPin);
-  prefs.putUChar("l2_ftx", cfg.lora2FemTxPin);
-  prefs.putBool("sc_mtx34", cfg.matrixStatusScreenEnabled);
-  prefs.putBool("sc_map", cfg.mapScreenEnabled);
-  prefs.putDouble("mp_lat", cfg.mapSnapLat);
-  prefs.putDouble("mp_lon", cfg.mapSnapLon);
-  prefs.putUShort("mp_sc", cfg.mapSnapScaleM);
-  prefs.putBool("sc_rad", cfg.radarScreenEnabled);
-  prefs.putUShort("rad_sc", cfg.radarScaleM);
-  prefs.putUChar("rad_flt", cfg.radarFilter);
-  prefs.putString("rad_tgt", cfg.radarTargetId);
-  prefs.putUChar("cmp_mod", cfg.compassModel);
-  prefs.putFloat("mag_dec", cfg.magDeclination);
-  prefs.putShort("mag_off", cfg.magMountOffset);
-  prefs.putBool("ebat_en", cfg.extBatEnabled);
-  prefs.putUChar("ebat_p", cfg.extBatAdcPin);
-  prefs.putFloat("ebat_m", cfg.extBatDivMult);
-  prefs.putUChar("ld_lora", cfg.ledLoraPin);
-  prefs.putUChar("ld_tmr", cfg.ledTimerPin);
-  prefs.putUChar("ld_tmp", cfg.ledTempPin);
-  prefs.putUChar("ld_alm", cfg.ledAlarmPin);
-  prefs.putUChar("ld_n24", cfg.ledNet24Pin);
-  prefs.putUChar("ld_gps", cfg.ledGpsPin);
-  prefs.putUChar("ld_mqt", cfg.ledMqttPin);
-  prefs.putUChar("rgb_mod", cfg.rgbMode);
-  prefs.putUChar("rgb_r", cfg.rgbRPin);
-  prefs.putUChar("rgb_g", cfg.rgbGPin);
-  prefs.putUChar("rgb_b", cfg.rgbBPin);
-  prefs.putUChar("p_usb", cfg.usbDetectPin);
-  prefs.putUChar("p_sol", cfg.solarAdcPin);
-  prefs.putFloat("v_sol", cfg.solarMaxV);
-  prefs.putUChar("p_bat", cfg.batAdcPin);
-  prefs.putFloat("m_bat", cfg.batDivMult);
-    prefs.putUChar("ld_nrm", cfg.ledNormPct);
-  prefs.putUChar("ld_err", cfg.ledErrPct);
-  prefs.putUChar("nt_dim", cfg.nightDimPct);
-  prefs.putString("l_ids", cfg.savedLoraIds);
-  prefs.putString("r_ids", cfg.relayLoraIds);
-  prefs.putBool("inv_dsp", cfg.invertDisplay);
-  prefs.putUChar("ui_lang", cfg.uiLang);
-  prefs.putUChar("b_prof", cfg.batProfile);
-  prefs.putFloat("b_vmin", cfg.batCustomMin);
-  prefs.putFloat("b_vmax", cfg.batCustomMax);
-  prefs.putUShort("mod_msk", cfg.enabledModulesMask);
-  prefs.putBool("pca_en", cfg.pca9685Enabled);
-  prefs.putBool("mcp_en", cfg.mcp23017Enabled);
-  prefs.putUChar("ld_wf", cfg.ledWifiPin); prefs.putUChar("ld_bl", cfg.ledBlePin);
-  prefs.putUChar("ld_usb", cfg.ledUsbPin); prefs.putUChar("ld_chg", cfg.ledChgPin);
-  prefs.putUChar("ld_bat", cfg.ledBatPin); prefs.putUChar("ld_ai", cfg.ledAiPin);
-  prefs.putUChar("ld_net", cfg.ledNetPin);
-  prefs.putUChar("ld_ebat", cfg.ledExtBatPin); prefs.putUChar("ld_sol", cfg.ledSolarPin);
-  for (int i = 0; i < 14; i++) {
-    prefs.putUChar(("ld2_" + String(i)).c_str(), cfg.ledPin2[i]);
-    prefs.putUChar(("ldp_" + String(i)).c_str(), cfg.ledPol[i]);
-  }
-  prefs.putUChar("sol_mod", cfg.solarMode); prefs.putFloat("sol_lux", cfg.solarLuxMult);
-  prefs.putString("hw_pre", cfg.hwPresetId);
-  for (int i = 0; i < 8; i++) {
-    prefs.putUChar(("rl_p" + String(i)).c_str(), cfg.relayPins[i]);
-    prefs.putString(("rl_n" + String(i)).c_str(), cfg.relayNames[i]);
-    prefs.putUChar(("rl_m" + String(i)).c_str(), cfg.relayModes[i]);
-    prefs.putBool(("rl_i" + String(i)).c_str(), cfg.relayInv[i]);
-  }
-  prefs.putUShort("tf_x", cfg.tftCropX); prefs.putUShort("tf_y", cfg.tftCropY);
-  prefs.putUShort("tf_w", cfg.tftCropW); prefs.putUShort("tf_h", cfg.tftCropH);
-  prefs.putUChar("tf_zm", cfg.tftZoomPct); prefs.putUChar("io_slp", cfg.intOledSleepMode);
-  prefs.putUChar("w_zone", cfg.weatherZone); prefs.putUChar("i2s_b", cfg.i2sBclkPin);
-  prefs.putUChar("i2s_l", cfg.i2sLrcPin); prefs.putUChar("i2s_d", cfg.i2sDinPin);
-  prefs.putUChar("au_vol", cfg.audioVolPct);
-  prefs.putUChar("v_alm", cfg.volAlarmPct); prefs.putUChar("v_sys", cfg.volSysPct);
-  prefs.putUChar("v_ai", cfg.volAiPct); prefs.putUChar("v_mus", cfg.volMusicPct);
-  prefs.putBool("ds_en", cfg.deepSleepEnabled);
-  prefs.putUShort("ds_sec", cfg.deepSleepSec); prefs.putUChar("sd_cs", cfg.sdCsPin);
-  prefs.putBool("gp_en", cfg.guestPortalEnabled); prefs.putString("adm_k", cfg.adminKey);
-  prefs.putChar("adm_rs", cfg.adminRssiMin);
-  prefs.putBytes("car_bin", &cfg.car, sizeof(AutoConfig));
-  prefs.putBool("cfg_ok", true);
-  prefs.end();
-  fs::FS* fs = getFlashFs();
-  if (fs) {
-    File f = fs->open("/config.bak", FILE_WRITE);
-    if (f) {
-      f.println("w_ssid=" + String(cfg.wifiSsid));
-      f.println("w_pass=" + String(cfg.wifiPass));
-      f.println("ap_ssid=" + String(cfg.apSsid));
-      f.println("r24=" + String(cfg.radio24Mode));
-      f.println("io_en=" + String(cfg.internalOledEnabled ? 1 : 0));
-      f.println("io_sda=" + String(cfg.intOledSda));
-      f.println("io_scl=" + String(cfg.intOledScl));
-      f.println("io_rst=" + String(cfg.intOledRst));
-      f.println("btn=" + String(cfg.btnPin));
-      f.println("hw_pre=" + String(cfg.hwPresetId));
-      f.println("l_en=" + String(cfg.loraEnabled ? 1 : 0));
-      f.println("l_frq=" + String(cfg.loraFreq, 3));
-      f.println("mq_en=" + String(cfg.mqttEnabled ? 1 : 0));
-      f.println("mq_srv=" + String(cfg.mqttServer));
-      f.println("mq_top=" + String(cfg.mqttTopic));
-      f.close();
-    }
-  }
+  // Настройки хранятся строго в /config/06_assistant_net.json; NVS используется только для времени (last_utc / last_ep)
 }
 
 String nvsNodeKey(const char* pref, const String &id) {

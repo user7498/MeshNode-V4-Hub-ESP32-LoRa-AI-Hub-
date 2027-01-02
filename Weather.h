@@ -7,12 +7,11 @@
 #include <LittleFS.h>
 #include "Config.h"
 
-
 void ensureDefaultWeatherSrc() {
   if (!state.weatherSrc.empty()) return;
   fs::FS* fs = getFlashFs();
-  if (fs && fs->exists("/weather_src.json")) {
-    File f = fs->open("/weather_src.json", FILE_READ);
+  if (fs && fs->exists("/config/weather_src.json")) {
+    File f = fs->open("/config/weather_src.json", FILE_READ);
     if (f) {
       String s = f.readString(); f.close();
       int p = 0;
@@ -36,6 +35,7 @@ void ensureDefaultWeatherSrc() {
         if (fabs(ws.lat) < 0.01 && fabs(ws.lon) < 0.01) { ws.lat = 55.7558; ws.lon = 37.6173; }
         ws.useGps = ((int)gN(o, "gps") != 0);
         ws.onScreen = ((int)gN(o, "scr") != 0);
+        ws.useProxy = ((int)gN(o, "prx") != 0);
         state.weatherSrc.push_back(ws);
       }
     }
@@ -43,7 +43,7 @@ void ensureDefaultWeatherSrc() {
   if (state.weatherSrc.empty()) {
     WeatherSrcSlot defW;
     defW.provider = 0; strlcpy(defW.city, "Москва", sizeof(defW.city));
-    defW.lat = 55.7558; defW.lon = 37.6173; defW.useGps = false; defW.onScreen = true;
+    defW.lat = 55.7558; defW.lon = 37.6173; defW.useGps = false; defW.onScreen = true; defW.useProxy = false;
     state.weatherSrc.push_back(defW);
   }
 }
@@ -51,16 +51,17 @@ void ensureDefaultWeatherSrc() {
 void saveWeatherSrcFile() {
   fs::FS* fs = getFlashFs();
   if (!fs) return;
-  File f = fs->open("/weather_src.json", FILE_WRITE);
+  if (!fs->exists("/config")) fs->mkdir("/config");
+  File f = fs->open("/config/weather_src.json", FILE_WRITE);
   if (!f) return;
   f.print("[");
   for (size_t i = 0; i < state.weatherSrc.size() && i < 10; i++) {
     if (i > 0) f.print(",");
     String ct = String(state.weatherSrc[i].city); ct.replace("\"", "'");
     String ak = String(state.weatherSrc[i].apiKey); ak.replace("\"", "'");
-    f.printf("{\"pr\":%u,\"ct\":\"%s\",\"ak\":\"%s\",\"lat\":%.6f,\"lon\":%.6f,\"gps\":%d,\"scr\":%d}",
+    f.printf("{\"pr\":%u,\"ct\":\"%s\",\"ak\":\"%s\",\"lat\":%.6f,\"lon\":%.6f,\"gps\":%d,\"scr\":%d,\"prx\":%d}",
       state.weatherSrc[i].provider, ct.c_str(), ak.c_str(), state.weatherSrc[i].lat, state.weatherSrc[i].lon,
-      state.weatherSrc[i].useGps ? 1 : 0, state.weatherSrc[i].onScreen ? 1 : 0);
+      state.weatherSrc[i].useGps ? 1 : 0, state.weatherSrc[i].onScreen ? 1 : 0, state.weatherSrc[i].useProxy ? 1 : 0);
   }
   f.print("]"); f.close();
 }
@@ -125,12 +126,41 @@ void fetchSingleWeatherSlot(WeatherSrcSlot &ws) {
           "&current=temperature_2m,relative_humidity_2m,surface_pressure,weather_code,wind_speed_10m,wind_direction_10m&wind_speed_unit=ms";
   }
 
-  if (!http.begin(url)) return;
-  if (ws.provider == 1 && keyStr.length() > 4) http.addHeader("X-Yandex-API-Key", keyStr);
-  if (ws.provider == 4 && keyStr.length() > 4) http.addHeader("X-Gismeteo-Token", keyStr);
-  int code = http.GET();
-  if (code == 200) {
-    String pl = http.getString();
+  String pl = ""; int code = -1;
+  bool viaPrx = (ws.useProxy || ((cfg.proxyRouteMask & 0x40) != 0)) && (cfg.proxyType > 0 && strlen(cfg.proxyHost) > 0 && cfg.proxyPort > 0);
+  if (viaPrx && url.startsWith("http://")) {
+    String rest = url.substring(7);
+    int sl = rest.indexOf('/');
+    String host = (sl > 0) ? rest.substring(0, sl) : rest;
+    String path = (sl > 0) ? rest.substring(sl) : "/";
+    WiFiClient pCli;
+    if (connectViaProxy(pCli, host.c_str(), 80, 2000)) {
+      String req = "GET " + path + " HTTP/1.0\r\nHost: " + host + "\r\nUser-Agent: curl/7.81.0\r\n";
+      if (ws.provider == 1 && keyStr.length() > 4) req += "X-Yandex-API-Key: " + keyStr + "\r\n";
+      if (ws.provider == 4 && keyStr.length() > 4) req += "X-Gismeteo-Token: " + keyStr + "\r\n";
+      req += "Connection: close\r\n\r\n";
+      pCli.print(req);
+      unsigned long t0 = millis();
+      while (millis() - t0 < 2500 && !pCli.available()) delay(5);
+      String stLn = pCli.readStringUntil('\n');
+      if (stLn.indexOf(" 200") > 0) code = 200;
+      while (pCli.connected() || pCli.available()) {
+        String hLn = pCli.readStringUntil('\n');
+        if (hLn == "\r" || hLn.length() == 0) break;
+      }
+      if (code == 200) pl = pCli.readString();
+      pCli.stop();
+    }
+  } else {
+    if (!http.begin(url)) return;
+    if (ws.provider == 1 && keyStr.length() > 4) http.addHeader("X-Yandex-API-Key", keyStr);
+    if (ws.provider == 4 && keyStr.length() > 4) http.addHeader("X-Gismeteo-Token", keyStr);
+    code = http.GET();
+    if (code == 200) pl = http.getString();
+    http.end();
+  }
+  if (code == 200 && pl.length() > 0) {
+
     if (ws.provider == 3 && pl.indexOf('|') > 0 && pl.indexOf('{') < 0) {
       int p1 = pl.indexOf('|'), p2 = pl.indexOf('|', p1 + 1), p3 = pl.indexOf('|', p2 + 1);
       if (p1 > 0 && p2 > p1 && p3 > p2) {

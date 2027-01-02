@@ -516,21 +516,60 @@ extern String formatDateDMY(time_t t);
 extern String formatTimeHMS(time_t t);
 
 void appendPowerLog(const String &evText) {
+  if (!cfg.pwrLogEnabled) return;
   fs::FS* fs = getFlashFs();
   if (!fs) return;
-  if (fs->exists("/power_log.csv")) {
-    File chk = fs->open("/power_log.csv", FILE_READ);
+  if (!fs->exists("/logs")) fs->mkdir("/logs");
+  time_t loc = getActiveLocalTime();
+  uint32_t keepDays = constrain((int)cfg.pwrLogDays, 1, 200);
+  if (fs->exists("/logs/power_log.csv")) {
+    File chk = fs->open("/logs/power_log.csv", FILE_READ);
     size_t sz = chk ? chk.size() : 0;
     if (chk) chk.close();
-    if (sz > 16384) fs->remove("/power_log.csv");
+    if (sz > 24576) {
+      File fIn = fs->open("/logs/power_log.csv", FILE_READ);
+      std::vector<String> keep;
+      while (fIn && fIn.available()) {
+        String ln = fIn.readStringUntil('\n'); ln.trim();
+        if (ln.length() < 5) continue;
+        int epI = ln.indexOf(';');
+        uint32_t rowEp = (epI > 0) ? (uint32_t)ln.substring(0, epI).toInt() : 0;
+        if (loc > 1700000000L && rowEp > 1700000000UL && ((uint32_t)loc - rowEp) > keepDays * 86400UL) continue;
+        keep.push_back(ln);
+      }
+      if (fIn) fIn.close();
+      if (keep.size() > 180) keep.erase(keep.begin(), keep.begin() + (keep.size() - 180));
+      File fOut = fs->open("/logs/power_log.csv", FILE_WRITE);
+      if (fOut) { for (const auto &l : keep) fOut.println(l); fOut.close(); }
+    }
   }
-  File f = fs->open("/power_log.csv", FILE_APPEND);
+  File f = fs->open("/logs/power_log.csv", FILE_APPEND);
   if (!f) return;
-  time_t loc = getActiveLocalTime();
-  String dtStr = (loc > 0) ? (formatDateDMY(loc) + " " + formatTimeHMS(loc)) : ("UP:" + String(millis() / 1000UL) + "s");
-  f.printf("%s;%s;%d%%;%.2fV;%d%%;%.2fV\n",
-    dtStr.c_str(), evText.c_str(), state.batPct, state.batVolts, state.solarPct, state.extBatVolts);
+  String upStr = String(millis() / 1000UL) + "s";
+  String dtStr = (loc > 1700000000L) ? (formatDateDMY(loc) + " " + formatTimeHMS(loc) + " | " + upStr) : ("UP:" + upStr);
+  String evFull = evText;
+  if (evText.startsWith("Старт")) evFull += " [" + state.lastRebootReason + "]";
+  f.printf("%lu;%s;%s;АКБ:%d%% (%.2fV);Solar:%d%% (%.2fV);Ext:%.2fV\n",
+    (unsigned long)(loc > 1700000000L ? loc : 0), dtStr.c_str(), evFull.c_str(), state.batPct, state.batVolts, state.solarPct, state.solarVolts, state.extBatVolts);
   f.close();
+}
+
+void checkPowerLogSyncAndPeriodic() {
+  static bool syncLogged = false;
+  static unsigned long lastPeriodicPwrMs = 0;
+  time_t loc = getActiveLocalTime();
+  if (!syncLogged && loc > 1700000000L) {
+    syncLogged = true;
+    const char* srcNm = (state.timeSrcManual == 1 || state.timeSrcAuto == 1) ? "GPS" :
+                        ((state.timeSrcManual == 2 || state.timeSrcAuto == 2) ? "NTP/Интернет" :
+                        ((state.timeSrcManual == 3 || state.timeSrcAuto == 3) ? "LoRa" :
+                        ((state.timeSrcManual == 4) ? "Браузер" : "RTC/Память")));
+    appendPowerLog("Синхронизировано время (" + String(srcNm) + ")");
+  }
+  if (cfg.pwrLogMin > 0 && (millis() - lastPeriodicPwrMs >= (unsigned long)cfg.pwrLogMin * 60000UL)) {
+    lastPeriodicPwrMs = millis();
+    appendPowerLog("Телеметрия (" + String(cfg.pwrLogMin) + " мин)");
+  }
 }
 
 void readPowerSensors() {
@@ -598,6 +637,7 @@ void readPowerSensors() {
       appendPowerLog(state.batCharging ? ("Заряд АКБ: " + String(state.batPct) + "%") : ("Разряд АКБ: " + String(state.batPct) + "%"));
     }
   }
+  checkPowerLogSyncAndPeriodic();
 }
 
 void setRelayChannel(uint8_t ch, bool on) {
